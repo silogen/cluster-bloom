@@ -192,7 +192,7 @@ Cluster-Bloom can be configured through environment variables, command-line flag
 | CLUSTER_SIZE | Size category for cluster deployment planning. Options: small, medium, large | medium |
 | CLUSTERFORGE_VALUES | Name of the ClusterForge configuration, root/values_&lt;name&gt;.yaml of the release. Empty uses CLUSTER_SIZE. Example "medium_dex" | "" |
 | CLUSTER_PREMOUNTED_DISKS | Comma-separated list of absolute disk paths to use for Longhorn | "" |
-| CLUSTERFORGE_RELEASE | ClusterForge version to deploy. Accepts version tags (e.g. `v2.0.2`), full release URLs, `latest` (fetches newest GitHub release via API), `none`, or `""` to skip | `latest` |
+| CLUSTERFORGE_RELEASE | ClusterForge version to deploy. Accepts version tags (e.g. `v2.0.2`), full release URLs, `latest` (fetches newest GitHub release via API), `none`, or `""` to skip | `v2.6.0` |
 | CONTROL_PLANE | Set to true if this node should be a control plane node | false, only applies when FIRST_NODE is false |
 | DOCKERHUB_USER | DockerHub username for authenticated pulls (reduces rate limit errors). Must be set together with `DOCKERHUB_TOKEN`. | "" |
 | DOCKERHUB_TOKEN | DockerHub access token for authenticated pulls. Must be set together with `DOCKERHUB_USER`. | "" |
@@ -203,7 +203,7 @@ Cluster-Bloom can be configured through environment variables, command-line flag
 | FIX_DNS | **Opt-in** to allow automatic DNS fixes. Only modifies DNS if broken and external DNS works. Creates backups and auto-rolls back on failure. | false |
 | FIRST_NODE | Set to true if this is the first node in the cluster | true |
 | GPU_NODE | Set to true if this node has GPUs | true |
-| GPU_STACK_FAMILY | GPU family that selects the DeviceConfig driver train (`radeon` \| `instinct`). Every family uses AMD GPU Operator v1.5.1. It does not install host ROCm. | "" |
+| GPU_STACK_FAMILY | GPU family that selects the DeviceConfig driver train (`radeon` \| `instinct`). Every family uses AMD GPU Operator v1.5.1 from ClusterForge `root/values.yaml`, then `root/values_<size>.yaml`. It does not install host ROCm. | "" |
 | GPU_DRIVER_SKIP_INSTALL | Leave the host GPU stack untouched by skipping driver validation, installation, and standalone AMD-SMI. | false |
 | GPU_INSTALL_HOST_TOOLS | Install standalone AMD-SMI matched to the effective driver. | true |
 | GPU_DRIVER_VERSION | Advanced exact `amdgpu-install` version override; must be paired with `GPU_DRIVER_BUILD`. | "" |
