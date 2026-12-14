@@ -190,7 +190,9 @@ Cluster-Bloom can be configured through environment variables, command-line flag
 | CLUSTER_DISKS | Comma-separated list of disk devices. Example "/dev/sdb,/dev/sdc". Also skips NVME drive checks. | "" |
 | CLUSTER_LISTEN_IP | Network IP specification for cluster binding. Supports exact IP ("192.168.1.100") or subnet CIDR ("192.168.1.0/24"). Overrides auto-detection for multi-homed systems. | "" |
 | CLUSTER_SIZE | Size category for cluster deployment planning. Options: small, medium, large | medium |
-| CLUSTERFORGE_VALUES | Name of the ClusterForge configuration, root/values_&lt;name&gt;.yaml of the release. Empty uses CLUSTER_SIZE. Example "medium_dex" | "" |
+| CLUSTERFORGE_VALUES | Comma-separated ClusterForge profile names, each root/values_&lt;name&gt;.yaml of the release, layered over the CLUSTER_SIZE file. Empty uses the size file only. Example "token-factory,cpu" | "" |
+| CLUSTERFORGE_GITEA_MODE | Source of the in-cluster Gitea repository cluster-org/cluster-forge: `mirror` (pull mirror of CLUSTERFORGE_REPO) or `push` (bloom pushes the local release tree; nothing is pulled from GitHub) | `mirror` |
+| CLUSTERFORGE_REPO_TOKEN | Access token for a private CLUSTERFORGE_REPO in mirror mode. Empty for a public repository | "" |
 | CLUSTER_PREMOUNTED_DISKS | Comma-separated list of absolute disk paths to use for Longhorn | "" |
 | CLUSTERFORGE_RELEASE | ClusterForge version to deploy. Accepts version tags (e.g. `v2.0.2`), full release URLs, `latest` (fetches newest GitHub release via API), `none`, or `""` to skip | `v2.6.0` |
 | CONTROL_PLANE | Set to true if this node should be a control plane node | false, only applies when FIRST_NODE is false |

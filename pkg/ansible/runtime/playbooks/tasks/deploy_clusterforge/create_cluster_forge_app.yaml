@@ -11,8 +11,10 @@
       --show-only templates/cluster-forge.yaml \
       --values "{{ BLOOM_DIR }}/clusterforge/cluster-forge/root/values.yaml" \
       --values "{{ cf_values_file }}" \
-      --set global.clusterSize="values_{{ cf_values_name }}.yaml" \
-      --set global.domain="{{ DOMAIN }}" \
+      {% for cf_profile_file in cf_profile_files %}--values "{{ cf_profile_file }}" \
+      {% endfor %}--set global.clusterSize="values_{{ cf_values_name }}.yaml" \
+      {% if cf_profile_names | length > 0 %}--set global.profiles="{{ '{' ~ (cf_profile_names | join(',')) ~ '}' }}" \
+      {% endif %}      --set global.domain="{{ DOMAIN }}" \
       --set clusterForge.targetRevision="{{ clusterforge_version }}" \
       --set clusterForge.repoUrl="{{ cf_repo_url }}" \
       {% if RESOLVED_DISABLED_APPS | default('') | length > 0 %}--set-string disabledApps="{{ RESOLVED_DISABLED_APPS | replace(',', '\\,') }}" \
@@ -30,3 +32,5 @@
       - "=== ClusterForge Parent App Created ==="
       - "Target revision: {{ clusterforge_version }}"
       - "Repo URL: {{ cf_repo_url }}"
+      - "Size file: values_{{ cf_values_name }}.yaml"
+      - "Profiles: {{ cf_profile_names | join(',') }}"
