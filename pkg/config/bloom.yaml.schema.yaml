@@ -49,6 +49,12 @@ schema:
       desc: Size category for cluster deployment planning
       section: "📋 Basic Configuration"
 
+    CLUSTERFORGE_VALUES:
+      type: clusterforgeValues
+      default: ""
+      desc: "Comma-separated ClusterForge profile names, layered over the CLUSTER_SIZE file: bloom adds root/values_<name>.yaml of the release for each name. Empty = the size file only. Bloom checks that each file exists after it gets the release. Example - token-factory,cpu"
+      section: "📋 Basic Configuration"
+
     AIM_HARDWARE_FAMILY:
       type: hardwareFamilyList
       default: ""
@@ -219,6 +225,19 @@ schema:
       type: str
       default: https://github.com/silogen/cluster-forge.git
       desc: ClusterForge git repository URL for ArgoCD-based deployment
+      section: "⚙️ Advanced Configuration"
+
+    CLUSTERFORGE_GITEA_MODE:
+      type: enum
+      values: [mirror, push]
+      default: mirror
+      desc: "Where the in-cluster Gitea repository cluster-org/cluster-forge gets its content. mirror: a pull mirror of CLUSTERFORGE_REPO (today's behaviour). push: bloom pushes the local ClusterForge release tree, so nothing is pulled from GitHub (internal or air-gapped ClusterForge)."
+      section: "⚙️ Advanced Configuration"
+
+    CLUSTERFORGE_REPO_TOKEN:
+      type: str
+      default: ""
+      desc: "Access token for a private CLUSTERFORGE_REPO in mirror mode. The Gitea mirror uses it to clone. Empty for a public repository. Not used in push mode."
       section: "⚙️ Advanced Configuration"
 
     FIX_DNS:
@@ -558,6 +577,30 @@ types:
         - "/mnt/disk1, /mnt/disk2"   # space after comma
         - "/mnt/disk1 /mnt/disk2"    # space separator
         - "mnt/disk1"        # missing leading slash
+
+  clusterforgeValues:
+    type: str
+    pattern: ^$|^[a-z0-9]([a-z0-9_-]*[a-z0-9])?(,[a-z0-9]([a-z0-9_-]*[a-z0-9])?)*$
+    desc: Comma-separated ClusterForge profile names, each without the values_ prefix and the .yaml suffix
+    errorMessage: Use lowercase letters, digits, hyphens and underscores, with a single comma between names and no spaces (e.g., token-factory or token-factory,cpu). The ClusterForge release must contain root/values_<name>.yaml for each name.
+    examples:
+      valid:
+        - ""
+        - "token-factory"
+        - "token-factory,cpu"
+        - "medium_dex"
+        - "aiwb-only"
+        - "a"
+      invalid:
+        - "Medium"                     # uppercase
+        - "values_x.yaml"              # file name, not the name
+        - "medium.yaml"                # suffix
+        - "../medium"                  # path
+        - "medium/dex"                 # slash
+        - "_medium"                    # starts with underscore
+        - "medium-"                    # ends with hyphen
+        - "token-factory, cpu"         # space after the comma
+        - "a,,b"                       # empty name
 
   certFilePath:
     type: str

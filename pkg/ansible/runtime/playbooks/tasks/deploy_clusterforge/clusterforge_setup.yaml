@@ -53,18 +53,59 @@
     git clone --branch {{ clusterforge_version }} --depth 1 {{ CLUSTERFORGE_REPO }} {{ BLOOM_DIR }}/clusterforge/cluster-forge
   when: not (is_release_url | bool)
 
+# Two layers. CLUSTER_SIZE is the infrastructure tier and names the size file
+# of ClusterForge, root/values_<size>.yaml. CLUSTERFORGE_VALUES is a
+# comma-separated list of profile names; each adds root/values_<name>.yaml on
+# top of the size file. The files come with the ClusterForge release, so bloom
+# can check them only here, after the download.
+- name: Resolve the ClusterForge size file and profile names
+  set_fact:
+    cf_values_name: "{{ CLUSTER_SIZE | default('medium') }}"
+    cf_profile_names: "{{ (CLUSTERFORGE_VALUES | default('', true)) | split(',') | map('trim') | reject('equalto', '') | list }}"
+
+- name: Set the ClusterForge values file paths
+  set_fact:
+    cf_values_file: "{{ BLOOM_DIR }}/clusterforge/cluster-forge/root/values_{{ cf_values_name }}.yaml"
+    cf_profile_files: "{{ cf_profile_names | map('regex_replace', '^(.*)$', BLOOM_DIR ~ '/clusterforge/cluster-forge/root/values_\\1.yaml') | list }}"
+
 - name: Debug ClusterForge bootstrap variables
   debug:
     msg:
       - "DOMAIN: {{ DOMAIN }}"
-      - "CLUSTER_SIZE: {{ CLUSTER_SIZE | default('medium') }}"
+      - "CLUSTER_SIZE: {{ cf_values_name }}"
+      - "CLUSTERFORGE_VALUES: {{ cf_profile_names | join(',') }}"
       - "BLOOM_DIR: {{ BLOOM_DIR }}"
       - "clusterforge_version: {{ clusterforge_version }}"
 
-- name: Check if size-specific values file exists
+- name: Check that the ClusterForge size file exists
   ansible.builtin.stat:
-    path: "{{ BLOOM_DIR }}/clusterforge/cluster-forge/root/values_{{ CLUSTER_SIZE | default('medium') }}.yaml"
+    path: "{{ cf_values_file }}"
   register: size_values_stat
+
+- name: Check that each ClusterForge profile file exists
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: "{{ cf_profile_files }}"
+  register: cf_profile_stats
+
+- name: Collect the ClusterForge values files that are missing
+  set_fact:
+    cf_missing_values: "{{ ([] if size_values_stat.stat.exists else [cf_values_name]) + (cf_profile_stats.results | rejectattr('stat.exists') | map(attribute='item') | map('basename') | map('regex_replace', '^values_', '') | map('regex_replace', '[.]yaml$', '') | list) }}"
+
+- name: Find the values files of this ClusterForge release
+  ansible.builtin.find:
+    paths: "{{ BLOOM_DIR }}/clusterforge/cluster-forge/root"
+    patterns: "values_*.yaml"
+  register: cf_values_files
+  when: cf_missing_values | length > 0
+
+- name: Fail when a ClusterForge values file does not exist
+  fail:
+    msg: |
+      ClusterForge {{ clusterforge_version }} has no root/values_<name>.yaml for: {{ cf_missing_values | join(', ') }}.
+      Set CLUSTER_SIZE (the size file) and CLUSTERFORGE_VALUES (comma-separated profiles) to names from:
+      {{ cf_values_files.files | map(attribute='path') | map('basename') | map('regex_replace', '^values_', '') | map('regex_replace', '[.]yaml$', '') | sort | join(', ') }}
+  when: cf_missing_values | length > 0
 
 - name: Create namespaces
   ansible.builtin.shell: kubectl create namespace {{ item }} --dry-run=client -o yaml | kubectl apply -f -
@@ -80,6 +121,12 @@
 - name: Bootstrap Gitea
   ansible.builtin.include_tasks: bootstrap_gitea.yaml
   when: (CLUSTER_SIZE | default('medium')) != 'small'
+
+- name: Push the local ClusterForge tree to Gitea (push mode)
+  ansible.builtin.include_tasks: push_clusterforge_repo.yaml
+  when:
+    - (CLUSTER_SIZE | default('medium')) != 'small'
+    - (CLUSTERFORGE_GITEA_MODE | default('mirror')) == 'push'
 
 - name: Create ClusterForge parent application
   ansible.builtin.include_tasks: create_cluster_forge_app.yaml
