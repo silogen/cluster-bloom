@@ -43,6 +43,19 @@
   when: size_values_stat.stat.exists
   changed_when: false
 
+# Profiles merge after the size file, in the order of CLUSTERFORGE_VALUES, so
+# the Gitea init job sees the same merged values as the root Application.
+- name: Merge with profile values
+  ansible.builtin.shell: |
+    yq eval-all 'select(fileIndex == 0) * select(fileIndex == 1)' \
+      "{{ gitea_temp_dir.path }}/complete_values.yaml" \
+      "{{ item }}" > \
+      "{{ gitea_temp_dir.path }}/complete_values_merged.yaml"
+    mv "{{ gitea_temp_dir.path }}/complete_values_merged.yaml" \
+       "{{ gitea_temp_dir.path }}/complete_values.yaml"
+  loop: "{{ cf_profile_files }}"
+  changed_when: false
+
 - name: Create initial-cf-values ConfigMap
   ansible.builtin.shell: |
     kubectl create configmap initial-cf-values \
@@ -130,6 +143,46 @@
       - "--set"
       - "targetRevision={{ clusterforge_version }}"
       - "--kube-version={{ KUBE_VERSION | default('1.33') }}"
+
+# Source of the in-cluster cluster-forge repository. mirror: the init job makes
+# a pull mirror of CLUSTERFORGE_REPO. push: the init job makes an empty
+# repository and push_clusterforge_repo.yaml fills it from the local tree.
+- name: Point the Gitea mirror at the ClusterForge repository (mirror mode)
+  ansible.builtin.set_fact:
+    gitea_init_helm_args: "{{ gitea_init_helm_args + ['--set-string', 'clusterForgeRepo.cloneAddr=' + CLUSTERFORGE_REPO] }}"
+  when:
+    - (CLUSTERFORGE_GITEA_MODE | default('mirror')) == 'mirror'
+    - CLUSTERFORGE_REPO | default('') | length > 0
+
+- name: Pass the clone token to the Gitea mirror (mirror mode)
+  when:
+    - (CLUSTERFORGE_GITEA_MODE | default('mirror')) == 'mirror'
+    - CLUSTERFORGE_REPO_TOKEN | default('') | length > 0
+  block:
+    - name: Create temp file for the clone token
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .repo-token.yaml
+      register: repo_token_file
+
+    # A values file, not --set: the token stays out of the command line.
+    - name: Write the clone token values file
+      ansible.builtin.copy:
+        content: |
+          clusterForgeRepo:
+            authToken: "{{ CLUSTERFORGE_REPO_TOKEN }}"
+        dest: "{{ repo_token_file.path }}"
+        mode: "0600"
+      no_log: true
+
+    - name: Add the clone token file to helm args
+      ansible.builtin.set_fact:
+        gitea_init_helm_args: "{{ gitea_init_helm_args + ['--values', repo_token_file.path] }}"
+
+- name: Ask the init job for an empty repository (push mode)
+  ansible.builtin.set_fact:
+    gitea_init_helm_args: "{{ gitea_init_helm_args + ['--set-string', 'clusterForgeRepo.cloneAddr='] }}"
+  when: (CLUSTERFORGE_GITEA_MODE | default('mirror')) == 'push'
 
 - name: Add AIRM image repository if specified
   ansible.builtin.set_fact:
