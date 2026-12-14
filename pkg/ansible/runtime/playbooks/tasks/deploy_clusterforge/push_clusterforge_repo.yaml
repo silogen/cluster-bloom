@@ -1,0 +1,141 @@
+---
+# Purpose: Push the local ClusterForge release tree into the in-cluster Gitea
+#          repository cluster-org/cluster-forge (CLUSTERFORGE_GITEA_MODE: push).
+#          The Gitea init job made that repository empty (clusterForgeRepo.cloneAddr
+#          empty), so this is where its content comes from. Nothing is pulled
+#          from github.com.
+# Dependencies: BLOOM_DIR, clusterforge_version; bootstrap_gitea.yaml ran.
+# Usage: Included by clusterforge_setup.yaml before create_cluster_forge_app.yaml
+# Tags: [clusterforge, deploy_clusterforge]
+
+- name: Read the Gitea admin password
+  ansible.builtin.shell: |
+    set -o pipefail
+    kubectl get secret gitea-admin-credentials -n cf-gitea -o jsonpath='{.data.password}' | base64 -d
+  args:
+    executable: /bin/bash
+  register: gitea_admin_password_lookup
+  changed_when: false
+  no_log: true
+
+- name: Find the Gitea service ClusterIP
+  ansible.builtin.command: kubectl get svc gitea-http -n cf-gitea -o jsonpath='{.spec.clusterIP}'
+  register: gitea_cluster_ip
+  changed_when: false
+
+- name: Check that this node reaches the Gitea service
+  ansible.builtin.uri:
+    url: "http://{{ gitea_cluster_ip.stdout }}:3000/api/v1/version"
+    timeout: 10
+  register: gitea_reach
+  failed_when: false
+
+# A node that cannot route to ClusterIPs (no kube-proxy on the host network
+# path) gets a port-forward for the duration of this task file.
+- name: Start a port-forward to Gitea when the ClusterIP is not reachable
+  ansible.builtin.shell: |
+    nohup kubectl port-forward -n cf-gitea svc/gitea-http 3000:3000 > /tmp/gitea-port-forward.log 2>&1 &
+    echo $! > /tmp/gitea-port-forward.pid
+    for i in $(seq 1 20); do
+      curl -sf --max-time 2 http://127.0.0.1:3000/api/v1/version > /dev/null && exit 0
+      sleep 1
+    done
+    echo "port-forward to gitea-http did not come up" >&2
+    exit 1
+  when: gitea_reach.status | default(0) != 200
+  changed_when: true
+
+- name: Set the Gitea address for the push
+  ansible.builtin.set_fact:
+    gitea_push_host: "{{ gitea_cluster_ip.stdout if (gitea_reach.status | default(0)) == 200 else '127.0.0.1' }}"
+    gitea_port_forwarded: "{{ (gitea_reach.status | default(0)) != 200 }}"
+
+- name: Make the ClusterForge release tree a git repository with one commit
+  ansible.builtin.shell: |
+    set -e
+    cd "{{ BLOOM_DIR }}/clusterforge/cluster-forge"
+    if [ -d .git ] && git rev-parse -q --verify HEAD > /dev/null && [ -z "$(git status --porcelain)" ]; then
+      echo "existing repository at $(git rev-parse --short HEAD), nothing to record"
+    else
+      [ -d .git ] || git init -q
+      git config user.name bloom
+      git config user.email bloom@cluster.local
+      git add -A
+      if git diff --cached --quiet; then
+        echo "nothing new to record"
+      else
+        git commit -q -m "ClusterForge {{ clusterforge_version }} from the local release"
+        echo "recorded $(git rev-parse --short HEAD)"
+      fi
+    fi
+  args:
+    executable: /bin/bash
+  register: cf_tree_commit
+  changed_when: "'recorded' in cf_tree_commit.stdout"
+
+- name: Create the askpass helper for the push
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .askpass
+  register: gitea_askpass
+
+- name: Write the askpass helper
+  ansible.builtin.copy:
+    dest: "{{ gitea_askpass.path }}"
+    mode: "0700"
+    content: |
+      #!/bin/sh
+      # git calls this for the password; the value comes from the environment,
+      # so it is in no command line and in no log.
+      echo "$GITEA_ADMIN_PASSWORD"
+
+# The branch is the ClusterForge revision, the same string the root Application
+# and the init job use as targetRevision. Force, because a re-run replaces the
+# branch of the previous release tree.
+- name: Push the ClusterForge tree to Gitea
+  ansible.builtin.shell: |
+    cd "{{ BLOOM_DIR }}/clusterforge/cluster-forge"
+    git push -q -f "http://silogen-admin@{{ gitea_push_host }}:3000/cluster-org/cluster-forge.git" \
+      "HEAD:refs/heads/{{ clusterforge_version }}"
+  args:
+    executable: /bin/bash
+  environment:
+    GIT_ASKPASS: "{{ gitea_askpass.path }}"
+    GIT_TERMINAL_PROMPT: "0"
+    GITEA_ADMIN_PASSWORD: "{{ gitea_admin_password_lookup.stdout }}"
+  no_log: true
+  changed_when: true
+
+- name: Remove the askpass helper
+  ansible.builtin.file:
+    path: "{{ gitea_askpass.path }}"
+    state: absent
+
+- name: Set the default branch of cluster-org/cluster-forge
+  ansible.builtin.uri:
+    url: "http://{{ gitea_push_host }}:3000/api/v1/repos/cluster-org/cluster-forge"
+    method: PATCH
+    url_username: silogen-admin
+    url_password: "{{ gitea_admin_password_lookup.stdout }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      default_branch: "{{ clusterforge_version }}"
+    status_code: [200]
+  no_log: true
+
+- name: Stop the port-forward to Gitea
+  ansible.builtin.shell: |
+    if [ -f /tmp/gitea-port-forward.pid ]; then
+      kill "$(cat /tmp/gitea-port-forward.pid)" 2>/dev/null || true
+      rm -f /tmp/gitea-port-forward.pid /tmp/gitea-port-forward.log
+    fi
+  when: gitea_port_forwarded | bool
+  changed_when: false
+
+- name: Log the ClusterForge repository push
+  ansible.builtin.debug:
+    msg:
+      - "=== ClusterForge repository pushed to Gitea ==="
+      - "Repository: cluster-org/cluster-forge, branch and default branch: {{ clusterforge_version }}"
+      - "Source: {{ BLOOM_DIR }}/clusterforge/cluster-forge ({{ cf_tree_commit.stdout }})"

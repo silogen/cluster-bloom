@@ -10,7 +10,9 @@
 
 - name: Parse version from URL
   set_fact:
-    clusterforge_version: "{{ CLUSTERFORGE_RELEASE | regex_search('v[0-9]+.[0-9]+.[0-9]+(-[a-zA-Z0-9.]+)?') }}"
+    # The file name without .tar.gz, so that a suffix such as -eai.1 is kept
+    # and the extension is not taken as part of the version.
+    clusterforge_version: "{{ CLUSTERFORGE_RELEASE | basename | regex_replace('\\.tar\\.gz$', '') | regex_search('v[0-9]+\\.[0-9]+\\.[0-9]+(-[a-zA-Z0-9.]+)?') }}"
   when: cf_is_url | bool
 
 - name: Use version string directly
