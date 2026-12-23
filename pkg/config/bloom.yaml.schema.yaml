@@ -16,8 +16,8 @@ schema:
 
     CLUSTERFORGE_RELEASE:
       type: str
-      default: "v2.6.2"
-      desc: ClusterForge version (URL, version tag, 'latest', 'none', or '' to skip). Examples - 'latest', 'v2.2.2', 'https://github.com/silogen/cluster-forge/releases/download/v2.2.2/release.tar.gz', 'none', ''
+      default: "v2.7.0"
+      desc: "ClusterForge release URL, tag, or branch. Use 'latest' for the main branch, or 'none' or '' to skip ClusterForge."
       section: "⚙️ Advanced Configuration"
 
     # 📋 Basic Configuration
@@ -52,7 +52,7 @@ schema:
     AIM_HARDWARE_FAMILY:
       type: hardwareFamilyList
       default: ""
-      desc: "Comma-separated AIM hardware families to install (cpu,epyc,instinct,radeon). Empty = install all (legacy)."
+      desc: "For ClusterForge v2.7.0, select one AIM hardware family (epyc, instinct, or radeon). Empty selects the unfiltered catalog."
       section: "📋 Basic Configuration"
 
     GPU_STACK_FAMILY:

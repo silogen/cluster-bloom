@@ -47,12 +47,12 @@ Configuration sources in priority order (highest to lowest):
 - **Cilium**: `small` and `medium` set `operator.replicas: 1` via RKE2 `HelmChartConfig` on the first node at bootstrap; `large` uses the RKE2 default (2). To scale the operator after adding nodes, see [RKE2 deployment — Scaling cilium-operator](rke2-deployment.md#scaling-cilium-operator-after-install-multi-node--ha)
 
 #### AIM_HARDWARE_FAMILY
-- **Type**: String (comma-separated list)
+- **Type**: String
 - **Default**: `""` (empty)
-- **Description**: Selects which AIM model sources cluster-forge installs, by hardware family. Empty installs the full legacy model catalog (no change from previous behavior). When set, only the listed families are installed.
-- **Values**: any comma-separated combination of `cpu`, `epyc`, `instinct`, `radeon` (lowercase, no spaces)
-- **Example**: `AIM_HARDWARE_FAMILY: "epyc,instinct"`
-- **Notes**: `instinct` and `radeon` are GPU families; `cpu` and `epyc` are CPU inference targets. `cpu` and `radeon` are currently placeholders pointing at `ghcr.io` images that require a pull secret this cluster does not provision, so they will fail to pull until a `docker.io` release is published. In a `bloom.yaml` file the value is a normal comma-separated string. cluster-bloom splits it into a list before passing it to cluster-forge, so no comma-escaping is needed at the bloom layer.
+- **Description**: Selects an AIM model catalog profile. For ClusterForge v2.7.0, select one family. Combining families creates duplicate `AIMClusterModelSource/aim-base-models` resources.
+- **Values for v2.7.0**: `epyc`, `instinct`, or `radeon` (lowercase). The `cpu` placeholder installs no sources.
+- **Example**: `AIM_HARDWARE_FAMILY: "instinct"`
+- **Unfiltered catalog**: Leave the value empty to use the chart default (`hardwareFamilies: []`). It includes Instinct models and base images for Instinct, EPYC, and Radeon. It includes no EPYC or Radeon models.
 
 #### GPU_STACK_FAMILY
 - **Type**: String (single value)
@@ -261,18 +261,17 @@ verification behavior.
 
 #### CLUSTERFORGE_RELEASE
 - **Type**: String (version, URL, or special value)
-- **Default**: `latest`
+- **Default**: `v2.7.0`
 - **Description**: ClusterForge version to deploy. Supports multiple formats:
-  - **Version tag**: e.g., `v2.0.0-rc6` - Specifies exact version/branch to checkout
-  - **Full release URL**: e.g., `https://github.com/silogen/cluster-forge/releases/download/v2.0.0-rc6/release-enterprise-ai-v2.0.0-rc6.tar.gz` - Downloads tarball and auto-extracts version for ArgoCD target
-  - **Special values**: 
-    - `latest` (or unset) - Fetches the latest published GitHub release tag via the GitHub API
+  - **Tag or branch**: Bloom checks out the specified tag or branch.
+  - **Full release URL**: Bloom downloads the archive and uses the version in the URL as the ArgoCD target revision.
+  - **Special values**:
+    - `latest` - Checks out the `main` branch.
     - `none` or `""` (empty string) - Deploys nothing from ClusterForge, not even ArgoCD (no ArgoCD, Gitea or OpenBao). Brings up the bare cluster only.
-- **Version Parsing**: When a full URL is provided, the version is automatically extracted (e.g., `v2.0.0-rc6` from the URL) and used as the `--target-revision` for ArgoCD/Gitea
-- **Examples**: 
+- **Examples**:
+  - `CLUSTERFORGE_RELEASE: "v2.7.0"`
+  - `CLUSTERFORGE_RELEASE: "https://github.com/silogen/cluster-forge/releases/download/v2.7.0/release-enterprise-ai-v2.7.0.tar.gz"`
   - `CLUSTERFORGE_RELEASE: "latest"`
-  - `CLUSTERFORGE_RELEASE: "v2.0.2"`
-  - `CLUSTERFORGE_RELEASE: "https://github.com/silogen/cluster-forge/releases/download/v2.0.2/release.tar.gz"`
   - `CLUSTERFORGE_RELEASE: "none"`
 
 #### CF_VALUES
@@ -500,7 +499,7 @@ CERT_MANAGER_EMAIL: "admin@example.com"
 FIX_DNS: false        # Set to true only if DNS is known to be broken
 
 # Integration
-CLUSTERFORGE_RELEASE: "v1.2.3"
+CLUSTERFORGE_RELEASE: "v2.7.0"
 ADDITIONAL_OIDC_PROVIDERS:
   - url: "https://kc.example.com/realms/airm"
     audiences: ["k8s"]
@@ -577,7 +576,7 @@ GPU_NODE: true
 DOMAIN: "ml-cluster.example.com"
 USE_CERT_MANAGER: true
 CERT_MANAGER_EMAIL: "admin@example.com"
-CLUSTERFORGE_RELEASE: "v1.2.3"
+CLUSTERFORGE_RELEASE: "v2.7.0"
 RKE2_VERSION: "v1.34.1+rke2r1"
 ADDITIONAL_OIDC_PROVIDERS:
   - url: "https://kc.ml-cluster.example.com/realms/airm"
@@ -649,7 +648,7 @@ DOMAIN: "165.245.128.225.nip.io"
 CERT_OPTION: generate
 CLUSTER_SIZE: small
 CLUSTER_DISKS: /dev/vdc1
-CLUSTERFORGE_RELEASE: latest
+CLUSTERFORGE_RELEASE: v2.7.0
 ```
 
 ### Bare Cluster (no ClusterForge, no ArgoCD)
