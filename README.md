@@ -183,7 +183,7 @@ Cluster-Bloom can be configured through environment variables, command-line flag
 |----------|-------------|---------|
 | ADDITIONAL_OIDC_PROVIDERS | List of additional OIDC providers for authentication (see examples below) | [] |
 | ADDITIONAL_TLS_SAN_URLS | Additional TLS Subject Alternative Name URLs for Kubernetes API server certificate | [] |
-| AIM_HARDWARE_FAMILY | For ClusterForge v2.7.0, select one AIM hardware family: `epyc`, `instinct`, or `radeon`. Empty selects the [unfiltered catalog](docs/configuration-reference.md#aim_hardware_family). | "" |
+| AIM_HARDWARE_FAMILY | Comma-separated AIM hardware families to install (cpu,epyc,instinct,radeon). Empty selects the [unfiltered catalog](docs/configuration-reference.md#aim_hardware_family). Example: "epyc,instinct" | "" |
 | CERT_OPTION | Certificate option when USE_CERT_MANAGER is false. Choose 'existing' or 'generate'. Only required for cluster deployment; not needed with `--tags deploy_clusterforge`. | "" |
 | CF_VALUES | Path to ClusterForge values file (optional). Example: "values_cf.yaml" | "" |
 | CILIUM_HELM_VALUES | Extra Cilium helm values, merged recursively over bloom's own (yours win). Rendered into the `rke2-cilium` HelmChartConfig on the first node. Clearing the key does not remove the manifest already on disk — delete it manually. See [configuration reference](docs/configuration-reference.md#cilium_helm_values) | {} |
@@ -191,7 +191,7 @@ Cluster-Bloom can be configured through environment variables, command-line flag
 | CLUSTER_LISTEN_IP | Network IP specification for cluster binding. Supports exact IP ("192.168.1.100") or subnet CIDR ("192.168.1.0/24"). Overrides auto-detection for multi-homed systems. | "" |
 | CLUSTER_SIZE | Size category for cluster deployment planning. Options: small, medium, large | medium |
 | CLUSTER_PREMOUNTED_DISKS | Comma-separated list of absolute disk paths to use for Longhorn | "" |
-| CLUSTERFORGE_RELEASE | ClusterForge release URL, tag, or branch. Use `latest` for the `main` branch, or `none` or `""` to skip ClusterForge. | `v2.7.0` |
+| CLUSTERFORGE_RELEASE | ClusterForge release URL, tag, or branch. Use `latest` for the `main` branch, or `none` or `""` to skip ClusterForge. | `v2.7.1` |
 | CONTROL_PLANE | Set to true if this node should be a control plane node | false, only applies when FIRST_NODE is false |
 | DOCKERHUB_USER | DockerHub username for authenticated pulls (reduces rate limit errors). Must be set together with `DOCKERHUB_TOKEN`. | "" |
 | DOCKERHUB_TOKEN | DockerHub access token for authenticated pulls. Must be set together with `DOCKERHUB_USER`. | "" |
@@ -324,7 +324,7 @@ GPU_NODE: true                     # Set to false if no GPUs
 CLUSTER_DISKS: "/dev/nvme1n1"     # Disk device path for storage
 CLUSTER_LISTEN_IP: "192.168.1.100" # Optional: specific IP for cluster binding
 CERT_OPTION: "generate"           # Options: "generate" or "existing"
-CLUSTERFORGE_RELEASE: "v2.7.0"
+CLUSTERFORGE_RELEASE: "v2.7.1"
 PRELOAD_IMAGES: ""                # Optional: comma-separated container images
 ```
 

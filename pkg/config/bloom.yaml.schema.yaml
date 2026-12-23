@@ -16,7 +16,7 @@ schema:
 
     CLUSTERFORGE_RELEASE:
       type: str
-      default: "v2.7.0"
+      default: "v2.7.1"
       desc: "ClusterForge release URL, tag, or branch. Use 'latest' for the main branch, or 'none' or '' to skip ClusterForge."
       section: "⚙️ Advanced Configuration"
 
@@ -52,7 +52,7 @@ schema:
     AIM_HARDWARE_FAMILY:
       type: hardwareFamilyList
       default: ""
-      desc: "For ClusterForge v2.7.0, select one AIM hardware family (epyc, instinct, or radeon). Empty selects the unfiltered catalog."
+      desc: "Comma-separated AIM hardware families to install (cpu,epyc,instinct,radeon). Empty selects the unfiltered catalog."
       section: "📋 Basic Configuration"
 
     GPU_STACK_FAMILY:

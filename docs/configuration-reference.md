@@ -47,11 +47,11 @@ Configuration sources in priority order (highest to lowest):
 - **Cilium**: `small` and `medium` set `operator.replicas: 1` via RKE2 `HelmChartConfig` on the first node at bootstrap; `large` uses the RKE2 default (2). To scale the operator after adding nodes, see [RKE2 deployment — Scaling cilium-operator](rke2-deployment.md#scaling-cilium-operator-after-install-multi-node--ha)
 
 #### AIM_HARDWARE_FAMILY
-- **Type**: String
+- **Type**: String (comma-separated list)
 - **Default**: `""` (empty)
-- **Description**: Selects an AIM model catalog profile. For ClusterForge v2.7.0, select one family. Combining families creates duplicate `AIMClusterModelSource/aim-base-models` resources.
-- **Values for v2.7.0**: `epyc`, `instinct`, or `radeon` (lowercase). The `cpu` placeholder installs no sources.
-- **Example**: `AIM_HARDWARE_FAMILY: "instinct"`
+- **Description**: Selects the AIM model catalog profiles that ClusterForge installs, by hardware family.
+- **Values**: any comma-separated combination of `cpu`, `epyc`, `instinct`, `radeon` (lowercase, no spaces). The `cpu` placeholder installs no sources. A combination of families needs ClusterForge v2.7.1 or later.
+- **Example**: `AIM_HARDWARE_FAMILY: "epyc,instinct"`
 - **Unfiltered catalog**: Leave the value empty to use the chart default (`hardwareFamilies: []`). It includes Instinct models and base images for Instinct, EPYC, and Radeon. It includes no EPYC or Radeon models.
 
 #### GPU_STACK_FAMILY
@@ -261,7 +261,7 @@ verification behavior.
 
 #### CLUSTERFORGE_RELEASE
 - **Type**: String (version, URL, or special value)
-- **Default**: `v2.7.0`
+- **Default**: `v2.7.1`
 - **Description**: ClusterForge version to deploy. Supports multiple formats:
   - **Tag or branch**: Bloom checks out the specified tag or branch.
   - **Full release URL**: Bloom downloads the archive and uses the version in the URL as the ArgoCD target revision.
@@ -269,8 +269,8 @@ verification behavior.
     - `latest` - Checks out the `main` branch.
     - `none` or `""` (empty string) - Deploys nothing from ClusterForge, not even ArgoCD (no ArgoCD, Gitea or OpenBao). Brings up the bare cluster only.
 - **Examples**:
-  - `CLUSTERFORGE_RELEASE: "v2.7.0"`
-  - `CLUSTERFORGE_RELEASE: "https://github.com/silogen/cluster-forge/releases/download/v2.7.0/release-enterprise-ai-v2.7.0.tar.gz"`
+  - `CLUSTERFORGE_RELEASE: "v2.7.1"`
+  - `CLUSTERFORGE_RELEASE: "https://github.com/silogen/cluster-forge/releases/download/v2.7.1/release-enterprise-ai-v2.7.1.tar.gz"`
   - `CLUSTERFORGE_RELEASE: "latest"`
   - `CLUSTERFORGE_RELEASE: "none"`
 
@@ -499,7 +499,7 @@ CERT_MANAGER_EMAIL: "admin@example.com"
 FIX_DNS: false        # Set to true only if DNS is known to be broken
 
 # Integration
-CLUSTERFORGE_RELEASE: "v2.7.0"
+CLUSTERFORGE_RELEASE: "v2.7.1"
 ADDITIONAL_OIDC_PROVIDERS:
   - url: "https://kc.example.com/realms/airm"
     audiences: ["k8s"]
@@ -576,7 +576,7 @@ GPU_NODE: true
 DOMAIN: "ml-cluster.example.com"
 USE_CERT_MANAGER: true
 CERT_MANAGER_EMAIL: "admin@example.com"
-CLUSTERFORGE_RELEASE: "v2.7.0"
+CLUSTERFORGE_RELEASE: "v2.7.1"
 RKE2_VERSION: "v1.34.1+rke2r1"
 ADDITIONAL_OIDC_PROVIDERS:
   - url: "https://kc.ml-cluster.example.com/realms/airm"
@@ -648,7 +648,7 @@ DOMAIN: "165.245.128.225.nip.io"
 CERT_OPTION: generate
 CLUSTER_SIZE: small
 CLUSTER_DISKS: /dev/vdc1
-CLUSTERFORGE_RELEASE: v2.7.0
+CLUSTERFORGE_RELEASE: v2.7.1
 ```
 
 ### Bare Cluster (no ClusterForge, no ArgoCD)
