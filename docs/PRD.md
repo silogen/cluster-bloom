@@ -207,7 +207,7 @@ Interactive TUI guides through all installation steps with real-time progress tr
 
 #### Additional Node Setup
 ```bash
-echo -e 'FIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
+echo -e 'FIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
 sudo ./bloom --config bloom.yaml
 ```
 

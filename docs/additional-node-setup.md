@@ -29,6 +29,7 @@ CLUSTER_DISKS: /dev/nvme0n1          # Application storage (Longhorn)
 
 # GPU Worker Nodes (High-Performance) - repeat for each worker
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 CONTROL_PLANE: false
 GPU_NODE: true
 CLUSTER_DISKS: /dev/nvme0n1          # Application storage
@@ -78,16 +79,18 @@ Copy the join token, server IP, and domain from `additional_node_command.txt` ge
 **For CPU Control Plane Node:**
 
 ```bash
-echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: false\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml
+echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: false\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml
 ```
 
 **For GPU Control Plane Node:**
 
 ```bash
-echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: true\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml
+echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: true\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml
 ```
 
 > **Note:** DOMAIN is required for control plane nodes so each node's kube-apiserver gets the correct TLS SAN and OIDC configuration.
+>
+> `CLUSTERFORGE_RELEASE: none` is required on every joining node, because bloom deploys ClusterForge from the first node only.
 
 ### Add Storage Configuration
 
@@ -114,13 +117,13 @@ Choose the command that matches the worker node you are adding:
 **For GPU Worker Node:**
 
 ```bash
-echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: true\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
+echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: true\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
 ```
 
 **For CPU Worker Node:**
 
 ```bash
-echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: false\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
+echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: false\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml
 ```
 
 - `CONTROL_PLANE: true` — Designates this node as part of the control plane
@@ -208,11 +211,11 @@ This step configures cluster-wide services, networking, and other essential comp
 
 | Node Type | Commands |
 |-----------|----------|
-| **CPU Control Plane** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: false\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml` |
-| **GPU Control Plane** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: true\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml` |
-| **GPU Worker Node** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: true\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml` |
+| **CPU Control Plane** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: false\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml` |
+| **GPU Control Plane** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: true\nGPU_NODE: true\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>\nDOMAIN: <domain>' > bloom.yaml` |
+| **GPU Worker Node** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: true\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml` |
 
-| **CPU Worker Node** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: false\nFIRST_NODE: false\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml` |
+| **CPU Worker Node** | `echo -e 'CLUSTER_SIZE: large\nCONTROL_PLANE: false\nGPU_NODE: false\nFIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: <token>\nSERVER_IP: <ip>' > bloom.yaml` |
 
 ### Storage Options
 

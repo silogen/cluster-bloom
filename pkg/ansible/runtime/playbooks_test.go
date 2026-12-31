@@ -3,6 +3,9 @@ package runtime
 import (
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -494,4 +497,42 @@ func TestValidateNodeGPUIncludeAppliesItsTags(t *testing.T) {
 		return
 	}
 	t.Error("validate_node/main.yaml does not include ../gpu_driver_detect.yaml")
+}
+
+// The schema default of CLUSTERFORGE_RELEASE is a release, and a joining node
+// that has a release fails the ClusterForge bootstrap validation.
+func TestJoinCommandsSkipClusterForge(t *testing.T) {
+	var content string
+	for _, task := range loadTasks(t, "tasks/deploy_cluster/join_command.yaml") {
+		if task.Name == "Create additional node command file" {
+			content = task.Copy.Content
+		}
+	}
+	content = strings.NewReplacer(
+		"{{ JOIN_TOKEN_content.content | b64decode | trim }}", "example-token",
+		"{{ node_ip }}", "192.0.2.1",
+		"{{ DOMAIN }}", "cluster.example.com",
+	).Replace(content)
+
+	commands := regexp.MustCompile(`echo -e '([^']*)' > bloom\.yaml`).FindAllStringSubmatch(content, -1)
+	if len(commands) != 4 {
+		t.Fatalf("got %d join commands, want 4", len(commands))
+	}
+
+	for _, command := range commands {
+		path := filepath.Join(t.TempDir(), "bloom.yaml")
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(command[1], `\n`, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.LoadConfig(path)
+		if err != nil {
+			t.Fatalf("load %q: %v", command[1], err)
+		}
+		if errs := config.Validate(cfg); len(errs) > 0 {
+			t.Errorf("%q is not valid: %v", command[1], errs)
+		}
+		if got := cfg["CLUSTERFORGE_RELEASE"]; got != "none" {
+			t.Errorf("%q gives CLUSTERFORGE_RELEASE %v, want none", command[1], got)
+		}
+	}
 }
