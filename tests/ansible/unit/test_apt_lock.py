@@ -11,6 +11,8 @@ import pytest
 import yaml
 from ansible_runner import run
 
+from conftest import is_running_in_docker
+
 PLAYBOOKS = Path(__file__).resolve().parents[3] / "pkg/ansible/runtime/playbooks"
 PREPARE_NODE = PLAYBOOKS / "tasks/prepare_node"
 SOURCES = Path("/etc/apt/sources.list.d")
@@ -26,6 +28,17 @@ APT_LOCKS = [
 
 ROCM_LIST = SOURCES / "rocm.list"
 OPERATOR_SOURCE = "# source of the operator\n"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def apt_container():
+    """Refuse to run outside a container, before another fixture touches apt."""
+    if not is_running_in_docker():
+        pytest.fail(
+            "SAFETY CHECK FAILED: \n"
+            "These tests modify /etc/apt and should only run in containers.\n"
+            "Run tests using: ./run_tests_docker.sh"
+        )
 
 
 def tasks_in(tasks):
@@ -110,14 +123,23 @@ def real_modules(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def operator_sources():
+def no_sources():
+    """The source files that a test creates. An existing file is never touched."""
     files = [SOURCES / "kitware.list", ROCM_LIST]
+    existing = [str(source) for source in files if source.exists()]
+    if existing:
+        pytest.fail(f"SAFETY CHECK FAILED: refuse to overwrite {existing}")
     SOURCES.mkdir(parents=True, exist_ok=True)
-    for source in files:
-        source.write_text(OPERATOR_SOURCE)
     yield files
     for source in files:
         source.unlink(missing_ok=True)
+
+
+@pytest.fixture
+def operator_sources(no_sources):
+    for source in no_sources:
+        source.write_text(OPERATOR_SOURCE)
+    return no_sources
 
 
 def finished_tasks(result):
@@ -125,6 +147,18 @@ def finished_tasks(result):
         e["event_data"]["task"] for e in result.events
         if e["event"] in ("runner_on_ok", "runner_on_failed")
     ]
+
+
+def test_fixture_refuses_an_existing_source(request):
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    with open(ROCM_LIST, "x") as source:
+        source.write("# not from a test\n")
+    try:
+        with pytest.raises(pytest.fail.Exception, match="refuse to overwrite"):
+            request.getfixturevalue("operator_sources")
+        assert ROCM_LIST.read_text() == "# not from a test\n"
+    finally:
+        ROCM_LIST.unlink()
 
 
 @pytest.mark.parametrize("path", APT_LOCKS)
@@ -191,7 +225,7 @@ def test_cache_update_waits_for_the_lists_lock(
 
 @pytest.mark.parametrize("existed", [True, False])
 def test_rocm_list_stays_only_if_it_existed_before(
-    play, real_modules, tmp_path, existed
+    play, real_modules, tmp_path, no_sources, existed
 ):
     """Install a package that ships rocm.list, as amdgpu-install does."""
     package = tmp_path / "pkg"
@@ -206,7 +240,6 @@ def test_rocm_list_stays_only_if_it_existed_before(
     )
     deb = Path("/tmp/bloom-test-installer.deb")
     subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
-    ROCM_LIST.unlink(missing_ok=True)
     if existed:
         ROCM_LIST.write_text(OPERATOR_SOURCE)
 
@@ -235,7 +268,6 @@ def test_rocm_list_stays_only_if_it_existed_before(
             assert not ROCM_LIST.exists()
     finally:
         subprocess.run(["dpkg", "--purge", "bloom-test-installer"])
-        ROCM_LIST.unlink(missing_ok=True)
         deb.unlink()
 
 
