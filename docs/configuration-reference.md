@@ -516,6 +516,7 @@ RKE2_EXTRA_CONFIG: |
 
 ```yaml
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 CONTROL_PLANE: false
 GPU_NODE: true
 SERVER_IP: "192.168.1.100"
@@ -532,6 +533,7 @@ sudo ./bloom --config /path/to/bloom.yaml
 ### Environment Variables
 ```bash
 export FIRST_NODE=false
+export CLUSTERFORGE_RELEASE=none
 export SERVER_IP="192.168.1.100"
 export JOIN_TOKEN="K10..."
 sudo -E ./bloom
@@ -588,6 +590,7 @@ ADDITIONAL_TLS_SAN_URLS:
 ### Additional Worker Node (GPU-enabled)
 ```yaml
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 GPU_NODE: true
 SERVER_IP: "192.168.1.100"
 JOIN_TOKEN: "K10..."
@@ -596,6 +599,7 @@ JOIN_TOKEN: "K10..."
 ### Additional Control Plane Node
 ```yaml
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 CONTROL_PLANE: true
 SERVER_IP: "192.168.1.100"
 JOIN_TOKEN: "K10..."
@@ -604,6 +608,7 @@ JOIN_TOKEN: "K10..."
 ### CPU-Only Node (No Storage)
 ```yaml
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 GPU_NODE: false
 NO_DISKS_FOR_CLUSTER: true
 SKIP_RANCHER_PARTITION_CHECK: true
@@ -665,6 +670,7 @@ CLUSTERFORGE_RELEASE: none
 ### High-Performance GPU Worker Node (Primary Use Case)
 ```yaml
 FIRST_NODE: false
+CLUSTERFORGE_RELEASE: none
 CONTROL_PLANE: false
 GPU_NODE: true
 CLUSTER_DISKS: "/dev/nvme0n1,/dev/nvme1n1"

@@ -76,7 +76,7 @@ After setting up the first node, it will generate a command in `additional_node_
 
 ```sh
 # Example (actual command will be different)
-echo -e 'FIRST_NODE: false\nJOIN_TOKEN: your-token-here\nSERVER_IP: your-server-ip' > bloom.yaml && sudo ./bloom cli bloom.yaml
+echo -e 'FIRST_NODE: false\nCLUSTERFORGE_RELEASE: none\nJOIN_TOKEN: your-token-here\nSERVER_IP: your-server-ip' > bloom.yaml && sudo ./bloom cli bloom.yaml
 ```
 
 ### Version Information
