@@ -112,7 +112,7 @@ Flexible configuration system supporting YAML files, environment variables, and 
 **[📄 Configuration Reference](./configuration-reference.md)**
 
 ### Apt Lock and Package Sources
-Bloom waits up to 5 minutes for the apt lock, then stops with an error. It does not stop the process that holds the lock and does not delete lock files. It does not disable or delete the package sources of the operator, and it does not accept repositories without a valid signature.
+Bloom waits up to 5 minutes for the apt lock, then stops with an error. It does not stop the process that holds the lock and does not delete lock files. It does not disable, replace or delete the package sources of the operator, and it does not accept repositories without a valid signature.
 
 **[📄 Apt Lock and Package Sources](./installation-guide.md#apt-lock-and-package-sources)**
 

@@ -27,6 +27,7 @@ APT_LOCKS = [
 ]
 
 ROCM_LIST = SOURCES / "rocm.list"
+AMDGPU_LIST = SOURCES / "amdgpu.list"
 DRIVER_DIR = Path("/var/lib/bloom/driver-install")
 OPERATOR_SOURCE = "# source of the operator\n"
 
@@ -144,7 +145,7 @@ def stub(monkeypatch, tmp_path):
 @pytest.fixture
 def no_sources():
     """The source files that a test creates. An existing file is never touched."""
-    files = [SOURCES / "kitware.list", ROCM_LIST]
+    files = [SOURCES / "kitware.list", ROCM_LIST, AMDGPU_LIST]
     existing = [str(source) for source in files if source.exists()]
     if existing:
         pytest.fail(f"SAFETY CHECK FAILED: refuse to overwrite {existing}")
@@ -210,7 +211,7 @@ def test_packages_keeps_the_sources_of_the_operator(play, operator_sources):
 
     assert result.rc == 0, result.stdout.read()
     assert "Install required packages" in finished_tasks(result)
-    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 2
+    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 3
 
 
 def test_dry_run_does_not_wait_for_the_lock(hold_lock, play):
@@ -241,53 +242,94 @@ def test_cache_update_waits_for_the_lists_lock(
     assert result.rc == 0, result.stdout.read()
 
 
-@pytest.mark.parametrize("existed", [True, False])
-def test_rocm_list_stays_only_if_it_existed_before(
-    play, real_modules, tmp_path, no_sources, existed
-):
-    """Install a package that ships rocm.list, as amdgpu-install does."""
-    package = tmp_path / "pkg"
-    shipped = package / ROCM_LIST.relative_to("/")
-    shipped.parent.mkdir(parents=True)
-    shipped.write_text("# source of the package\n")
-    (package / "DEBIAN").mkdir()
-    (package / "DEBIAN/conffiles").write_text(f"{ROCM_LIST}\n")
-    (package / "DEBIAN/control").write_text(
-        "Package: bloom-test-installer\nVersion: 1\nArchitecture: all\n"
-        "Maintainer: test <test@example.com>\nDescription: test\n"
-    )
-    DRIVER_DIR.mkdir(parents=True)
-    deb = DRIVER_DIR / "bloom-test-installer.deb"
-    subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
-    if existed:
-        ROCM_LIST.write_text(OPERATOR_SOURCE)
+@pytest.fixture
+def install_package(play, real_modules, no_sources, tmp_path):
+    """Install a package that ships apt sources, as amdgpu-install does."""
+    DRIVER_DIR.mkdir(parents=True, exist_ok=True)
 
-    try:
-        result = play(
+    def _install(version):
+        package = tmp_path / f"pkg{version}"
+        (package / "DEBIAN").mkdir(parents=True)
+        for shipped in (AMDGPU_LIST, ROCM_LIST):
+            target = package / shipped.relative_to("/")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"# source of package {version}\n")
+        (package / "DEBIAN/conffiles").write_text(f"{AMDGPU_LIST}\n{ROCM_LIST}\n")
+        (package / "DEBIAN/control").write_text(
+            f"Package: bloom-test-installer\nVersion: {version}\nArchitecture: all\n"
+            f"Maintainer: test <test@example.com>\nDescription: test\n"
+        )
+        deb = DRIVER_DIR / f"bloom-test-installer_{version}.deb"
+        subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
+        return play(
             named_tasks(
                 "gpu_driver_only.yaml",
-                "Check for a ROCm repository file of the operator",
                 "Install production amdgpu-install repository package",
-                "Remove ROCm repositories from driver-only installation",
             ),
-            {
-                "gpu_driver_needs_install": True,
-                "gpu_driver_deb_package": deb.name,
-                "gpu_driver_installer_installed_version": {"stdout": ""},
-                "gpu_driver_installer_expected_version": {"stdout": "1"},
-                "gpu_driver_installer_installed_state": {"stdout": ""},
-            },
+            {"gpu_driver_needs_install": True, "gpu_driver_deb_package": deb.name},
         )
 
-        assert result.rc == 0, result.stdout.read()
-        subprocess.run(["dpkg", "--status", "bloom-test-installer"], check=True)
-        if existed:
-            assert ROCM_LIST.read_text() == OPERATOR_SOURCE
-        else:
-            assert not ROCM_LIST.exists()
-    finally:
-        subprocess.run(["dpkg", "--purge", "bloom-test-installer"])
-        shutil.rmtree(DRIVER_DIR)
+    yield _install
+
+    subprocess.run(["dpkg", "--purge", "bloom-test-installer"])
+    shutil.rmtree(DRIVER_DIR)
+
+
+def test_installer_adds_only_the_driver_source(install_package):
+    result = install_package("1")
+
+    assert result.rc == 0, result.stdout.read()
+    assert AMDGPU_LIST.read_text() == "# source of package 1\n"
+    assert not ROCM_LIST.exists()
+
+
+def test_installer_keeps_the_sources_of_the_operator(install_package, operator_sources):
+    result = install_package("1")
+
+    assert result.rc == 0, result.stdout.read()
+    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 3
+
+
+def test_installer_upgrade_replaces_its_own_source(install_package):
+    assert install_package("1").rc == 0
+
+    result = install_package("2")
+
+    assert result.rc == 0, result.stdout.read()
+    assert AMDGPU_LIST.read_text() == "# source of package 2\n"
+    assert not ROCM_LIST.exists()
+
+
+def test_installer_restores_its_source_after_the_operator_deletes_it(
+    install_package, tmp_path
+):
+    """The message for a conflict tells the operator to delete the file."""
+    assert install_package("1").rc == 0
+    AMDGPU_LIST.unlink()
+    shutil.rmtree(tmp_path / "pkg1")
+
+    result = install_package("1")
+
+    assert result.rc == 0, result.stdout.read()
+    assert AMDGPU_LIST.read_text() == "# source of package 1\n"
+
+
+def test_other_driver_release_stops_the_run(play):
+    result = play(
+        named_tasks("gpu_driver_only.yaml", "Validate production amdgpu-dkms candidate"),
+        {
+            "gpu_driver_needs_install": True,
+            "gpu_driver_deb_package": "amdgpu-install.deb",
+            "gpu_driver_target": {
+                "DriverRelease": "2", "DKMSModuleVersion": "2", "DKMSPackageCode": "200",
+            },
+            "gpu_driver_candidate_version_fresh": {"stdout": "1:1.0.100"},
+        },
+    )
+
+    output = result.stdout.read()
+    assert result.rc != 0
+    assert f"Bloom keeps an existing {AMDGPU_LIST}" in output
 
 
 @pytest.fixture

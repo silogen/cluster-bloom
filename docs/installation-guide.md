@@ -169,9 +169,9 @@ Bloom retains an exact supported AMD DKMS driver or installs production driver
 `31.40.0` with `amdgpu-install --usecase=dkms`. It does not install host ROCm,
 HIP, SDK, or workload libraries. Standalone AMD-SMI is enabled by default.
 On a fresh node Bloom may upgrade the kernel when headers for the running
-release are unavailable, remove the `rocm.list` apt source that its own
-`amdgpu-install` package created, and apply a temporary apt pin so OCI images
-can install kernel headers for DKMS; see
+release are unavailable, and apply a temporary apt pin so OCI images can install
+kernel headers for DKMS. The log of the driver installation is
+`/var/lib/bloom/driver-install/install.log`; see
 [GPU Driver Support — fresh-node install details](gpu-driver-support.md#fresh-node-install-details).
 
 For the full GPU driver compatibility table, see
