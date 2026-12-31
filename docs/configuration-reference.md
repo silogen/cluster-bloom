@@ -45,6 +45,28 @@ Configuration sources in priority order (highest to lowest):
 - **Values**: `small` | `medium` | `large`
 - **Example**: `CLUSTER_SIZE: medium`
 - **Cilium**: `small` and `medium` set `operator.replicas: 1` via RKE2 `HelmChartConfig` on the first node at bootstrap; `large` uses the RKE2 default (2). To scale the operator after adding nodes, see [RKE2 deployment — Scaling cilium-operator](rke2-deployment.md#scaling-cilium-operator-after-install-multi-node--ha)
+- **ClusterForge**: the infrastructure tier, and the ClusterForge size file `root/values_<size>.yaml`. Profiles layer on top of it with `CLUSTERFORGE_VALUES`.
+
+#### CLUSTERFORGE_GITEA_MODE
+- **Type**: Enum
+- **Default**: `mirror`
+- **Description**: Where the in-cluster Gitea repository `cluster-org/cluster-forge` gets its content. Argo CD reads ClusterForge from that repository. `mirror` makes it a pull mirror of `CLUSTERFORGE_REPO` (the behaviour until now; the public `github.com/silogen/cluster-forge` by default). `push` makes the Gitea init job create an empty repository, and bloom then pushes the local ClusterForge release tree (`{{ BLOOM_DIR }}/clusterforge/cluster-forge`, from the release tarball or the clone) to the branch named by the ClusterForge version and sets it as the default branch. Nothing is pulled from GitHub, so an internal or air-gapped ClusterForge works. The push uses the Gitea admin credentials of the cluster and the service ClusterIP, with a port-forward as fallback.
+- **Values**: `mirror` | `push`
+- **Example**: `CLUSTERFORGE_GITEA_MODE: push` with `CLUSTERFORGE_RELEASE: https://internal.example.com/cluster-forge/release-enterprise-ai-v2.6.2-eai.1.tar.gz`
+- **Notes**: Not used with `CLUSTER_SIZE: small`, which installs no Gitea. In `push` mode the release tree must hold every path the Applications read (`root/`, `sources/`, `root-extras/`, profile seeds), so use a release tarball that packages them or a full clone.
+
+#### CLUSTERFORGE_REPO_TOKEN
+- **Type**: String
+- **Default**: `""` (empty)
+- **Description**: Access token for a private `CLUSTERFORGE_REPO` in `mirror` mode. bloom passes it to the Gitea init job in a values file (not on the command line), and the mirror uses it to clone. Not used in `push` mode. Keep `bloom.yaml` private when this is set.
+- **Example**: `CLUSTERFORGE_REPO_TOKEN: "ghp_..."`
+
+#### CLUSTERFORGE_VALUES
+- **Type**: String (comma-separated list)
+- **Default**: `""` (empty, the size file only)
+- **Description**: ClusterForge profile names. A ClusterForge configuration has two layers: `CLUSTER_SIZE` names the size file `root/values_<size>.yaml` (the baseline app list and sizing), and each profile name adds `root/values_<name>.yaml` of the release on top of it, in the order given. Bloom passes the size file and each profile file to the root chart (`--values`) and sets `global.profiles` to the list, and merges the same files into the `initial-cf-values` ConfigMap for the Gitea init job. A new profile in ClusterForge needs no change in bloom. Bloom checks the name format when it validates the configuration, and after it gets the ClusterForge release it checks that each file exists; if one does not, it stops and lists the names that the release has. A single name still works: it is a one-element list. That also covers a composed file made with ClusterForge's `scripts/profiles/compose.sh`, which carries its own `profiles` map and expects to be layered over the size file.
+- **Values**: lowercase letters, digits, `-` and `_`; a single comma between names, no spaces
+- **Example**: `CLUSTER_SIZE: medium` with `CLUSTERFORGE_VALUES: token-factory,cpu`
 
 #### AIM_HARDWARE_FAMILY
 - **Type**: String (comma-separated list)

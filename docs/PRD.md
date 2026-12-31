@@ -37,6 +37,18 @@ A scalable, HA rke2 cluster with dedicated control plane nodes.
 8+ GPUs, large NVMe pools, external HA object storage.
 Designed for growth to 100+ nodes.
 
+### ClusterForge configuration
+
+`CLUSTER_SIZE` sets the infrastructure tier and selects the ClusterForge size
+file, `root/values_<CLUSTER_SIZE>.yaml`. `CLUSTERFORGE_VALUES` is a
+comma-separated list of ClusterForge profile names; each name is a file
+`root/values_<name>.yaml` of the release that bloom layers over the size file,
+for example `CLUSTER_SIZE: medium` with `CLUSTERFORGE_VALUES: token-factory,cpu`.
+Bloom checks that every file is in the ClusterForge release before it changes
+the cluster. If a file is not there, bloom stops and lists the names that the
+release has. `CLUSTERFORGE_GITEA_MODE: push` fills the in-cluster Gitea
+repository from the local release tree instead of a pull mirror of GitHub.
+
 ## Core Features
 
 ### Automated RKE2 Kubernetes Deployment
