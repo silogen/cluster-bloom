@@ -155,9 +155,9 @@ func mapDependencies(required, applicable string) string {
 }
 
 // sortArguments sorts arguments by section order and then by key
-// sectionOrder fixes the display order of schema sections in --help and the web
-// form. A section string that is not a key here silently sorts to index 0 and
-// jumps to the top of the form; the emoji prefixes carry variation selectors, so
+// sectionOrder fixes the display order of schema sections in --help.
+// A section string that is not a key here silently sorts to index 0 and
+// jumps to the top of the list; the emoji prefixes carry variation selectors, so
 // a near-miss is invisible in review. TestEverySchemaSectionIsSortable guards it.
 var sectionOrder = map[string]int{
 	"📋 Basic Configuration":              0,

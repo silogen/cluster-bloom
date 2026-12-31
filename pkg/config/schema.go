@@ -10,7 +10,7 @@ type Argument struct {
 	Dependencies string   `json:"dependencies,omitempty"`
 	Required     bool     `json:"required"`
 	Section      string   `json:"section,omitempty"`
-	Pattern      string   `json:"pattern,omitempty"`      // HTML5 validation pattern
+	Pattern      string   `json:"pattern,omitempty"`      // Validation regex
 	PatternTitle string   `json:"patternTitle,omitempty"` // Custom validation error message
 	Sequence     []SequenceItem `json:"sequence,omitempty"` // Sequence validation rules
 }

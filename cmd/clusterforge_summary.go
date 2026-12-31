@@ -221,8 +221,8 @@ func cfgString(cfg config.Config, key string) string {
 }
 
 // cfgBool reads a bool config value, tolerating an absent/nil entry (returns
-// def) and a string form as produced when the value comes from an environment
-// variable rather than parsed YAML.
+// def) and a string form, which a quoted value in bloom.yaml gives when the
+// tags skip validation.
 func cfgBool(cfg config.Config, key string, def bool) bool {
 	v, ok := cfg[key]
 	if !ok || v == nil {

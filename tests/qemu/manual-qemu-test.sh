@@ -130,12 +130,41 @@ rm -rf "$VM_NAME"
 mkdir -p "$VM_NAME"
 
 # Download or copy Ubuntu 24.04 AMD64 cloud image
-CI_IMAGE_CACHE="$HOME/ci/noble-server-cloudimg-amd64.img"
-if [ ! -f "$CI_IMAGE_CACHE" ]; then
-    echo "Downloading Ubuntu 24.04 AMD64 cloud image to cache (~700MB)..."
+IMAGE_NAME="noble-server-cloudimg-amd64.img"
+IMAGE_BASE_URL="https://cloud-images.ubuntu.com/noble/current"
+CI_IMAGE_CACHE="$HOME/ci/$IMAGE_NAME"
+
+# Not piped into awk, because the pipeline would hide a failed transfer
+if ! IMAGE_CHECKSUMS=$(curl -fsSL "$IMAGE_BASE_URL/SHA256SUMS"); then
+    echo "ERROR: Download of $IMAGE_BASE_URL/SHA256SUMS failed"
+    exit 1
+fi
+IMAGE_SHA256=$(echo "$IMAGE_CHECKSUMS" | awk -v name="*$IMAGE_NAME" '$2 == name {print $1}')
+if [ -z "$IMAGE_SHA256" ]; then
+    echo "ERROR: No checksum for $IMAGE_NAME from $IMAGE_BASE_URL/SHA256SUMS"
+    exit 1
+fi
+
+# shasum, because macOS does not always have sha256sum
+image_is_valid() {
+    echo "$IMAGE_SHA256  $1" | shasum -a 256 --check --status
+}
+
+if [ ! -f "$CI_IMAGE_CACHE" ] || ! image_is_valid "$CI_IMAGE_CACHE"; then
+    echo "No current image in cache. Downloading Ubuntu 24.04 AMD64 cloud image (~600MB)..."
     mkdir -p "$(dirname "$CI_IMAGE_CACHE")"
-    curl -L -s -o "$CI_IMAGE_CACHE" \
-        https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+    # A file for this run only, because other runs can use the same cache
+    IMAGE_PART=$(mktemp "$CI_IMAGE_CACHE.XXXXXX")
+    trap 'rm -f "$IMAGE_PART"' EXIT
+    curl -fsSL -o "$IMAGE_PART" "$IMAGE_BASE_URL/$IMAGE_NAME"
+    if ! image_is_valid "$IMAGE_PART"; then
+        echo "ERROR: Checksum of the downloaded $IMAGE_NAME does not match SHA256SUMS."
+        echo "Ubuntu may have published a new image during the download. Run the test again."
+        exit 1
+    fi
+    # mktemp sets mode 0600, and other users can read the cache
+    chmod 644 "$IMAGE_PART"
+    mv "$IMAGE_PART" "$CI_IMAGE_CACHE"
 fi
 echo "Copying Ubuntu cloud image to VM directory..."
 cp "$CI_IMAGE_CACHE" "$VM_NAME/noble-server-cloudimg-amd64.img"

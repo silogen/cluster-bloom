@@ -205,7 +205,7 @@ func TestSchemaSorting(t *testing.T) {
 }
 
 // A section string that is not a sectionOrder key sorts to index 0 and silently
-// jumps to the top of the web form and --help. The emoji prefixes carry U+FE0F
+// jumps to the top of --help. The emoji prefixes carry U+FE0F
 // variation selectors, so a near-miss is invisible in review - assert against
 // the real map rather than a copy.
 func TestEverySchemaSectionIsSortable(t *testing.T) {
