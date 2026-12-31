@@ -56,6 +56,8 @@
       {%- else -%}
       https://repo.amd.com/rocm/packages/ubuntu{{ ansible_distribution_version | replace('.', '') }}
       {%- endif %}
+    gpu_amd_smi_repo_suite: >-
+      {{ ansible_distribution_release if gpu_driver_effective.HostToolsChannel == 'legacy' else 'stable' }}
     gpu_amd_smi_key_url: >-
       {% if gpu_driver_effective.HostToolsChannel == 'legacy' -%}
       https://repo.radeon.com/rocm/rocm.gpg.key
@@ -96,13 +98,23 @@
   when: gpu_amd_smi_before.rc != 0
   changed_when: true
 
+# apt reads no source at all if two files set different keys for the same
+# repository and suite. If the operator has a source for it, Bloom uses that one.
+- name: List the repositories that apt already reads
+  command: apt-get update --print-uris
+  register: gpu_amd_smi_existing_repos
+  changed_when: false
+  when: gpu_amd_smi_before.rc != 0
+
 - name: Register Bloom-owned standalone AMD-SMI repository
   copy:
     dest: /etc/apt/sources.list.d/bloom-amd-smi.list
     mode: "0644"
     content: |
-      deb [arch=amd64 signed-by={{ gpu_amd_smi_keyring }}] {{ gpu_amd_smi_repo_url }} {{ (ansible_distribution_release ~ ' main') if gpu_driver_effective.HostToolsChannel == 'legacy' else 'stable main' }}
-  when: gpu_amd_smi_before.rc != 0
+      deb [arch=amd64 signed-by={{ gpu_amd_smi_keyring }}] {{ gpu_amd_smi_repo_url }} {{ gpu_amd_smi_repo_suite }} main
+  when:
+    - gpu_amd_smi_before.rc != 0
+    - (gpu_amd_smi_repo_url ~ '/dists/' ~ gpu_amd_smi_repo_suite ~ '/') not in gpu_amd_smi_existing_repos.stdout
 
 - name: Refresh standalone AMD-SMI repository metadata
   apt:
@@ -141,9 +153,10 @@
       {{ gpu_driver_effective.DriverRelease }} could not be resolved.
       Expected package: {{ gpu_driver_effective.HostToolsPackage }}
       Repository: {{ gpu_amd_smi_repo_url }}
-      Inspect:
+      Bloom writes bloom-amd-smi.list only if no other source supplies this
+      repository. Inspect:
         apt-cache policy {{ gpu_driver_effective.HostToolsPackage }}
-        cat /etc/apt/sources.list.d/bloom-amd-smi.list
+        grep -r {{ gpu_amd_smi_repo_url }} /etc/apt/sources.list /etc/apt/sources.list.d
   when:
     - gpu_amd_smi_before.rc != 0
     - >-

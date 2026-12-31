@@ -139,10 +139,15 @@ package matched to the effective driver:
 - Driver `31.60.0`: install `amdrocm-amdsmi10.1` from the same Core SDK
   repository.
 
-Bloom writes a dedicated `bloom-amd-smi.list` apt source, installs only AMD-SMI
-and the package's minimal system dependencies, and exposes the resolved binary
-as `/usr/local/bin/amd-smi`. It verifies both `amd-smi version` and
-`amd-smi list`.
+If apt already reads a source for this repository, such as the `rocm.list` of
+the operator, Bloom uses that source and does not change it. If not, Bloom
+writes a dedicated `bloom-amd-smi.list` apt source. If you add your own source
+for the same repository later, delete `bloom-amd-smi.list`, because apt does not
+accept two sources that name different keys for one repository.
+
+Bloom installs only AMD-SMI and the package's minimal system dependencies, and
+exposes the resolved binary as `/usr/local/bin/amd-smi`. It verifies both
+`amd-smi version` and `amd-smi list`.
 
 Set the following for a strict kernel-driver-only host:
 

@@ -28,6 +28,8 @@ APT_LOCKS = [
 
 ROCM_LIST = SOURCES / "rocm.list"
 AMDGPU_LIST = SOURCES / "amdgpu.list"
+ROCM_SOURCES = SOURCES / "rocm.sources"
+AMD_SMI_LIST = SOURCES / "bloom-amd-smi.list"
 DRIVER_DIR = Path("/var/lib/bloom/driver-install")
 OPERATOR_SOURCE = "# source of the operator\n"
 
@@ -145,7 +147,9 @@ def stub(monkeypatch, tmp_path):
 @pytest.fixture
 def no_sources():
     """The source files that a test creates. An existing file is never touched."""
-    files = [SOURCES / "kitware.list", ROCM_LIST, AMDGPU_LIST]
+    files = [
+        SOURCES / "kitware.list", ROCM_LIST, AMDGPU_LIST, ROCM_SOURCES, AMD_SMI_LIST,
+    ]
     existing = [str(source) for source in files if source.exists()]
     if existing:
         pytest.fail(f"SAFETY CHECK FAILED: refuse to overwrite {existing}")
@@ -243,7 +247,7 @@ def test_packages_keeps_the_sources_of_the_operator(play, operator_sources):
 
     assert result.rc == 0, result.stdout.read()
     assert "Install required packages" in finished_tasks(result)
-    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 3
+    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * len(operator_sources)
 
 
 def test_dry_run_does_not_wait_for_the_lock(hold_lock, play):
@@ -333,7 +337,7 @@ def test_installer_keeps_the_sources_of_the_operator(install_package, operator_s
     result = install_package("1")
 
     assert result.rc == 0, result.stdout.read()
-    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 3
+    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * len(operator_sources)
 
 
 def test_installer_upgrade_replaces_its_own_source(install_package):
@@ -394,6 +398,60 @@ def test_other_driver_release_stops_the_run(play):
     output = result.stdout.read()
     assert result.rc != 0
     assert f"Bloom keeps an existing {AMDGPU_LIST}" in output
+
+
+ROCM_URL = "https://repo.radeon.com/rocm/apt/7.2.3"
+OPERATOR_KEY = "/etc/apt/keyrings/rocm.gpg"
+DEB822 = (
+    f"Types: deb\nURIs: {ROCM_URL}\nSuites: noble\nComponents: main\n"
+    f"Signed-By: {OPERATOR_KEY}\n"
+)
+
+
+@pytest.mark.parametrize("path, content, bloom_writes", [
+    (ROCM_LIST, f"deb [signed-by={OPERATOR_KEY}] {ROCM_URL} noble main\n", False),
+    (ROCM_LIST, f"deb [signed-by={OPERATOR_KEY}] {ROCM_URL}/ noble main\n", False),
+    (ROCM_SOURCES, DEB822, False),
+    (ROCM_SOURCES, f"Enabled: no\n{DEB822}", True),
+    (ROCM_LIST, f"# deb [signed-by={OPERATOR_KEY}] {ROCM_URL} noble main\n", True),
+    (ROCM_LIST, f"deb [signed-by={OPERATOR_KEY}] {ROCM_URL}0 noble main\n", True),
+    (ROCM_LIST, f"deb [signed-by={OPERATOR_KEY}] {ROCM_URL} jammy main\n", True),
+    (None, None, True),
+], ids=[
+    "list", "slash", "deb822", "disabled", "comment", "version", "suite", "no-source",
+])
+def test_amd_smi_uses_the_rocm_source_of_the_operator(
+    play, real_modules, no_sources, path, content, bloom_writes
+):
+    """apt reads no source at all if two files set different keys for one repository."""
+    if path:
+        path.write_text(content)
+    tasks = yaml.safe_load((PREPARE_NODE / "gpu_host_tools.yaml").read_text())
+    names = [t["name"] for t in tasks]
+    tasks = tasks[
+        names.index("Configure standalone AMD-SMI repository coordinates"):
+        names.index("Refresh standalone AMD-SMI repository metadata")
+    ]
+    # The key needs a network.
+    tasks = [t for t in tasks if "get_url" not in t and "gpg --dearmor" not in str(t)]
+    extravars = {
+        "gpu_amd_smi_before": {"rc": 1},
+        "gpu_driver_effective": {"HostToolsChannel": "legacy", "PairedROCm": "7.2.3"},
+        "ansible_distribution_release": "noble",
+        "ansible_distribution_version": "24.04",
+    }
+
+    for _ in range(2):  # A second run must give the same files.
+        result = play(tasks, extravars)
+
+        assert result.rc == 0, result.stdout.read()
+        uris = subprocess.run(
+            ["apt-get", "update", "--print-uris"], capture_output=True, text=True
+        )
+        assert uris.returncode == 0, uris.stderr
+        assert f"'{ROCM_URL}/dists/noble/InRelease'" in uris.stdout
+        assert AMD_SMI_LIST.exists() == bloom_writes
+        assert path is None or path.read_text() == content
 
 
 @pytest.fixture
@@ -462,6 +520,8 @@ def test_every_apt_task_waits_300_seconds_for_a_lock():
         for task in tasks_in(content):
             command = task.get("command")
             if "apt" not in task and "apt-get" not in str(command):
+                continue
+            if "--print-uris" in str(command):  # Takes no lock.
                 continue
             checked += 1
             where = (path.name, task["name"])
