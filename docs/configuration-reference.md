@@ -268,6 +268,7 @@ verification behavior.
   - **Special values**:
     - `latest` - Checks out the `main` branch.
     - `none` or `""` (empty string) - Deploys nothing from ClusterForge, not even ArgoCD (no ArgoCD, Gitea or OpenBao). Brings up the bare cluster only.
+- **Existing clusters**: On a medium or large cluster, Bloom stops the ClusterForge phase if the cluster already has another release. Bloom reads the installed release from `clusterForge.targetRevision` in the `cluster-values` repository in Gitea. Keep this field on the installed release when you run Bloom again. The default can change with each Bloom version, so set the field explicitly.
 - **Examples**:
   - `CLUSTERFORGE_RELEASE: "v2.7.1"`
   - `CLUSTERFORGE_RELEASE: "https://github.com/silogen/cluster-forge/releases/download/v2.7.1/release-enterprise-ai-v2.7.1.tar.gz"`

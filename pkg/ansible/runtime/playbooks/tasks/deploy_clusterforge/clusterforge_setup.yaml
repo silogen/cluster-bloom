@@ -4,6 +4,9 @@
 # Usage: Imported by deploy_clusterforge/main.yaml
 # Tags: [clusterforge, deploy_clusterforge]
 
+- name: Check the installed ClusterForge release
+  ansible.builtin.include_tasks: check_release.yaml
+
 - name: Create BLOOM_DIR base directory
   file:
     path: "{{ BLOOM_DIR }}"

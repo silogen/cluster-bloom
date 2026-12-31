@@ -249,6 +249,7 @@ This step configures cluster-wide services, networking, and other essential comp
 - Ensure all intended nodes have successfully joined the cluster first
 - Verify you are running on the first control plane node
 - Confirm `CLUSTERFORGE_RELEASE` in `bloom.yaml` is set to a valid release (not `none`)
+- If the error says that the cluster has another ClusterForge release, set `CLUSTERFORGE_RELEASE` to the installed release that the error names
 - Re-run with: `sudo ./bloom cli bloom.yaml --tags deploy_clusterforge`
 - Check cluster status with `kubectl get nodes`
 
