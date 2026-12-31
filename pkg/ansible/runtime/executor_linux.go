@@ -311,6 +311,20 @@ func RunChild() {
 	processor.PrintSummary()
 }
 
+// openLogFile opens the log for the owner only. The mode argument of OpenFile
+// applies only to a new file, so an existing file needs the Chmod.
+func openLogFile(path string) (*os.File, error) {
+	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := logFile.Chmod(0600); err != nil {
+		logFile.Close()
+		return nil, err
+	}
+	return logFile, nil
+}
+
 func pivotRoot(newRoot string) error {
 	if err := syscall.Mount(newRoot, newRoot, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("bind mount newRoot: %w", err)
@@ -335,18 +349,4 @@ func pivotRoot(newRoot string) error {
 	}
 
 	return os.RemoveAll(putOld)
-}
-
-// openLogFile opens the log for the owner only. The mode argument of OpenFile
-// applies only to a new file, so an existing file needs the Chmod.
-func openLogFile(path string) (*os.File, error) {
-	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := logFile.Chmod(0600); err != nil {
-		logFile.Close()
-		return nil, err
-	}
-	return logFile, nil
 }
