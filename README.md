@@ -72,7 +72,7 @@ See `./bloom --help` for the full configuration field reference, or `docs/config
 
 ### Additional Node Setup
 
-After setting up the first node, it will generate a command in `additional_node_command.txt` that you can run on other nodes to join them to the cluster:
+After setting up the first node, it will generate a command in `additional_node_command.txt` that you can run on other nodes to join them to the cluster. The file contains the join token, so only its owner can read it. `sudo cat additional_node_command.txt` shows the command:
 
 ```sh
 # Example (actual command will be different)
@@ -159,7 +159,7 @@ cd bloom-playbook && ansible-playbook cluster-bloom.yaml
 
 **Important Notes:**
 - `--export` writes a self-contained playbook directory to `./bloom-playbook/` (overwrites if exists), containing the root playbook, `bloom-vars.yaml`, `inventory.ini`, `ansible.cfg`, and the `tasks/` and `manifests/` trees
-- Configuration values from your bloom.yaml are written to `bloom-vars.yaml`
+- Configuration values from your bloom.yaml are written to `bloom-vars.yaml`, which only its owner can read because it can contain tokens
 - Exported playbooks work with `sudo ./bloom run bloom-playbook/cluster-bloom.yaml` or `cd bloom-playbook && ansible-playbook cluster-bloom.yaml`
 - `--destroy-data` cannot be combined with `--export`
 - **Existing Installations**: For existing cluster installations, run `bloom cleanup bloom.yaml` (or `bloom cli bloom.yaml --destroy-data`) before export or redeployment
@@ -381,10 +381,29 @@ sudo ./bloom run bloom-playbook/cluster-bloom.yaml --config additional-config.ya
 sudo ./bloom run bloom-playbook/cluster-bloom.yaml --verbose
 ```
 
+Put tokens and passwords in the `--config` file. All local users can see a value that you give with `-e` in the process list.
+
 > **GPU nodes**: Bloom accepts only the six exact driver tuples in the
 > [supported matrix](#supported-amd-gpu-drivers). Unknown, mixed, or ambiguous
 > out-of-tree drivers stop deployment before repository or package changes.
 > Existing host ROCm userspace is left untouched.
+
+### Interrupted Runs
+
+Bloom adds a temporary SSH key to `~/.ssh/authorized_keys` of the login user, and keeps the private key and the configuration values in `./ssh/`. It removes them when the run ends, also after one Ctrl+C. A second Ctrl+C during this cleanup, a `kill -9` or a crash of the node can leave these items behind:
+
+- The temporary key in `~/.ssh/authorized_keys`, on a line that contains `bloom-ephemeral@localhost`. The next run stops with an error until you remove it.
+- The private key `ssh/id_ephemeral` and its public key `ssh/id_ephemeral.pub`. The private key gives access to the login user while the line above exists.
+- `ssh/ansible-vars-<random>.json`, which contains the configuration values, tokens included. Only root can read it. The next run does not remove it.
+
+Make sure that no bloom or `ansible-playbook` process is active. Then run these commands as the login user, in the directory where you started bloom:
+
+```sh
+sed -i '/bloom-ephemeral@localhost/d' ~/.ssh/authorized_keys
+sudo sh -c 'rm -f ssh/id_ephemeral ssh/id_ephemeral.pub ssh/ansible-vars-*.json'
+```
+
+Bloom also keeps a backup of the original file as `~/.ssh/authorized_keys.backup.<timestamp>` after each run.
 
 ## Installation Process
 

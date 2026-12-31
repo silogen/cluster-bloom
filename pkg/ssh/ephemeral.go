@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -45,6 +46,7 @@ type EphemeralSSHManager struct {
 	AuthorizedKeysPath   string // /home/{username}/.ssh/authorized_keys
 	AuthorizedKeysBackup string // {workdir}/ssh/authorized_keys.backup
 	isInstalled          bool   // Track installation state for cleanup
+	cleanedUp            bool   // Nothing removes a key that Setup installs after Cleanup
 
 	// Cleanup can be invoked twice in close succession: once from the
 	// executor's deferred cleanup on normal return, and once from
@@ -93,6 +95,10 @@ func (e *EphemeralSSHManager) Setup() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	if e.cleanedUp {
+		return errors.New("the run is already stopping")
+	}
+
 	// Generate ephemeral key pair
 	if err := e.generateKey(); err != nil {
 		return fmt.Errorf("failed to generate ephemeral key: %w", err)
@@ -110,6 +116,7 @@ func (e *EphemeralSSHManager) Setup() error {
 func (e *EphemeralSSHManager) Cleanup() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.cleanedUp = true
 
 	// Remove public key from authorized_keys. Key files are removed below
 	// even if this fails, so a failed restore doesn't also leak the keypair.
@@ -289,11 +296,11 @@ func (e *EphemeralSSHManager) installPublicKey() error {
 		keyEntry := fmt.Sprintf("\n%s %s\n", strings.TrimSpace(string(pubKeyContent)), comment)
 		newContent := append(append([]byte{}, content...), []byte(keyEntry)...)
 
+		// Set before the write, because the write can fail when the key is already active.
+		e.isInstalled = true
 		if err := fileutil.WriteAtomicallyOwned(e.AuthorizedKeysPath, newContent, originalMode, originalUID, originalGID); err != nil {
 			return fmt.Errorf("failed to overwrite original file: %w", err)
 		}
-
-		e.isInstalled = true
 		return nil
 	})
 }
@@ -321,10 +328,6 @@ func (e *EphemeralSSHManager) restoreAuthorizedKeysFromBackup() error {
 	if err != nil {
 		return fmt.Errorf("backup %s is missing or unreadable; authorized_keys left untouched: %w", e.AuthorizedKeysBackup, err)
 	}
-	if len(content) == 0 {
-		// Empty backup might be valid (no existing keys), but log it
-		fmt.Printf("      ⚠️ Backup file is empty (may be valid if no keys existed)\n")
-	}
 
 	mode := os.FileMode(0600)
 	var uid, gid int
@@ -339,8 +342,13 @@ func (e *EphemeralSSHManager) restoreAuthorizedKeysFromBackup() error {
 	if err := fileutil.WriteAtomicallyOwned(e.AuthorizedKeysPath, content, mode, uid, gid); err != nil {
 		return fmt.Errorf("failed to restore %s from backup: %w", e.AuthorizedKeysPath, err)
 	}
-
 	e.isInstalled = false
+
+	// Print after the restore, because a write to a full output pipe blocks.
+	if len(content) == 0 {
+		// Empty backup might be valid (no existing keys), but log it
+		fmt.Printf("      ⚠️ Backup file is empty (may be valid if no keys existed)\n")
+	}
 	return nil
 }
 

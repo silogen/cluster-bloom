@@ -1,8 +1,12 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/silogen/cluster-bloom/pkg/config"
 )
 
 func TestTweakRootPlaybookForExportContentPreservesTaskKeyOrder(t *testing.T) {
@@ -48,5 +52,21 @@ func TestTweakRootPlaybookForExportContentPreservesTaskKeyOrder(t *testing.T) {
 	}
 	if becomeIdx < commandIdx {
 		t.Fatalf("expected module key before become in task, got:\n%s", s[taskIdx:taskIdx+200])
+	}
+}
+
+func TestExportedVarsAreReadableOnlyByTheOwner(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	if err := exportPlaybook(config.Config{"JOIN_TOKEN": "secret"}, "cluster-bloom.yaml"); err != nil {
+		t.Fatalf("exportPlaybook: %v", err)
+	}
+
+	info, err := os.Stat(filepath.Join("bloom-playbook", "bloom-vars.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Errorf("mode = %o, want 600", info.Mode().Perm())
 	}
 }

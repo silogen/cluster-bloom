@@ -8,6 +8,18 @@
   slurp:
     src: /var/lib/rancher/rke2/server/node-token
   register: JOIN_TOKEN_content
+  no_log: true
+
+# copy creates a new file with the default mode and sets the final mode later.
+# It keeps the mode of an existing file, so create the file empty first. The file
+# module is not safe here, because it changes the target of a symbolic link.
+- name: Restrict additional node command file to its owner
+  copy:
+    content: ""
+    dest: "{{ BLOOM_DIR }}/additional_node_command.txt"
+    owner: "{{ bloom_effective_user }}"
+    mode: "0600"
+  become: no
 
 - name: Create additional node command file
   copy:
@@ -40,8 +52,9 @@
       # Once the storage configuration in bloom.yaml is complete, run:
       sudo ./bloom cli bloom.yaml
     dest: "{{ BLOOM_DIR }}/additional_node_command.txt"
-    mode: "0644"
+    mode: "0600"
   become: no
+  no_log: true
 
 - name: Display join information
   debug:
@@ -51,5 +64,8 @@
       
       To add more nodes to this cluster, see the join commands in:
         additional_node_command.txt
+
+      The file contains the join token, so only its owner can read it:
+        sudo cat additional_node_command.txt
 
       ============================================

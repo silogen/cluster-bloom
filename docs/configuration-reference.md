@@ -850,7 +850,7 @@ cd bloom-playbook && ansible-playbook cluster-bloom.yaml
 
 **Technical Details:**
 - **Directory Layout**: Export writes `./bloom-playbook/` with the root playbook, `bloom-vars.yaml` (config values), `inventory.ini`, `ansible.cfg`, and the embedded `tasks/` and `manifests/` trees
-- **Configuration Integration**: All user configuration values are written to `bloom-vars.yaml` and loaded by the exported root playbook
+- **Configuration Integration**: All user configuration values are written to `bloom-vars.yaml` (mode `0600`, because it can contain tokens) and loaded by the exported root playbook
 - **Standalone Execution**: The exported root playbook targets `localhost` and sets `BLOOM_DIR` so it can run outside Bloom's containerized runtime
 - **Full Compatibility**: Exported playbooks work with the `bloom run` command or `cd bloom-playbook && ansible-playbook cluster-bloom.yaml` (run from the export directory so `ansible.cfg` picks up `inventory.ini`)
 - **Disk Wipe Preview**: Both `bloom cleanup` and `bloom cli --destroy-data` show a preview of bloom-managed mounts and the future mount range before requiring confirmation

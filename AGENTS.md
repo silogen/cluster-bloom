@@ -70,7 +70,12 @@ localhost with an ephemeral ed25519 key. `pkg/ssh` adds that key to the
 invoking user's `authorized_keys` and removes it when the run ends, including
 on a signal (`signals.go`). If you change the executor, keep that cleanup path.
 A leaked key or a damaged `authorized_keys` file is the worst failure this code
-can cause.
+can cause. `runWithCleanup` registers the cleanup before it installs the key.
+The cleanup restores `authorized_keys` before it writes any output or removes
+files from the work directory, because both can block. A second SIGINT, SIGTERM
+or SIGQUIT during the cleanup, a SIGKILL or a crash skips the remaining steps.
+A second SIGHUP does not, because a closed terminal can send two. `README.md`
+lists what can remain, under "Interrupted Runs".
 
 `RunContainer` and `RunChild` run on Linux only (`executor_linux.go`, with an
 `executor_other.go` stub), and so does the disk-safety code. Builds for other
@@ -148,15 +153,23 @@ the devices. `bloom cleanup --preflight-only` validates and changes nothing.
 
 ### Secrets
 
-`JOIN_TOKEN`, `DOCKERHUB_TOKEN` and the TLS key paths travel from `bloom.yaml`
-through `ConfigToAnsibleVars` into the `ansible-playbook` argv. The Go layer
-prints neither the argv nor the config, so nothing leaks from it. Keep it that
-way.
+Every local user can read the arguments of a process. Bloom therefore writes
+all configuration values, `JOIN_TOKEN` and `DOCKERHUB_TOKEN` included, to
+`ssh/ansible-vars-<random>.json` with mode `0600`. The `ansible-playbook` argv
+refers to that file with `-e @/root/.ssh/ansible-vars-<random>.json`. The random
+name keeps the files of the operator and of other runs. Bloom removes the file
+when the run ends, also on a signal, after it restores `authorized_keys`. Keep
+that order: the restore must not wait for the work directory. A failed removal
+prints a warning. The Go layer does not print the config. Keep it that way. The
+`-e` values that an operator gives to `bloom run` stay in the argv, so a secret
+belongs in a `--config` file.
 
 On the Ansible side, put `no_log: true` on any task that reads or writes a
-secret. The playbooks already do this in 17 places, for example in
-`tasks/deploy_clusterforge/bootstrap_openbao.yaml`. Write a file that holds
-credentials with mode `0600`, as `/etc/rancher/rke2/registries.yaml` does.
+secret. Write a file that holds credentials with mode `0600`, as
+`/etc/rancher/rke2/registries.yaml` does. Send a token to `kubectl exec -i` with
+the `stdin:` parameter, as `tasks/deploy_clusterforge/bootstrap_openbao.yaml`
+does. The process list and the Kubernetes audit log show the arguments of
+`kubectl exec`.
 
 ## Conventions
 

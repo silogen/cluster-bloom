@@ -1,19 +1,23 @@
 package runtime
 
 import (
-	"bytes"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
 //go:embed playbooks
 var embeddedPlaybooks embed.FS
+
+// varsFileName is the variables file of this process. The random part keeps it
+// apart from the files of the operator and of other runs. The file is in the
+// ssh/ run directory, which the runtime container mounts at /root/.ssh.
+var varsFileName = "ansible-vars-" + rand.Text() + ".json"
 
 func getWorkDir() (string, error) {
 	cwd, err := os.Getwd()
@@ -63,13 +67,9 @@ func RunPlaybook(config map[string]any, playbookName string, dryRun bool, tags s
 		return 1, fmt.Errorf("extract manifests: %w", err)
 	}
 
-	extraVars, err := ConfigToAnsibleVars(config)
-	if err != nil {
-		return 1, err
-	}
 	playbookPath := filepath.Join(playbookDir, playbookName)
 
-	return RunPlaybookDirect(playbookPath, dryRun, tags, extraVars, outputMode, version)
+	return RunPlaybookDirect(playbookPath, dryRun, tags, config, nil, outputMode, version)
 }
 
 func extractEmbeddedPlaybooks(destDir string) error {
@@ -98,7 +98,11 @@ func extractEmbeddedPlaybooks(destDir string) error {
 	})
 }
 
-func RunPlaybookDirect(playbookPath string, dryRun bool, tags string, extraVars []string, outputMode OutputMode, version string) (int, error) {
+// RunPlaybookDirect runs a playbook with the variables in config. extraVars are
+// -e values of the operator. They override config, but not the values that
+// describe the run. They stay arguments of ansible-playbook, so do not put
+// values from a configuration file there.
+func RunPlaybookDirect(playbookPath string, dryRun bool, tags string, config map[string]any, extraVars []string, outputMode OutputMode, version string) (int, error) {
 	absPath, err := filepath.Abs(playbookPath)
 	if err != nil {
 		return 1, fmt.Errorf("resolve playbook path: %w", err)
@@ -112,6 +116,15 @@ func RunPlaybookDirect(playbookPath string, dryRun bool, tags string, extraVars 
 	playbookName := filepath.Base(absPath)
 
 	workDir, err := getWorkDir()
+	if err != nil {
+		return 1, err
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return 1, fmt.Errorf("get current directory: %w", err)
+	}
+	varsJSON, extraArgs, err := ansibleVars(config, extraVars, cwd, version)
 	if err != nil {
 		return 1, err
 	}
@@ -147,19 +160,7 @@ func RunPlaybookDirect(playbookPath string, dryRun bool, tags string, extraVars 
 		fmt.Println("Using cached Ansible runtime image.")
 	}
 
-	var extraArgs []string
-	for _, v := range extraVars {
-		extraArgs = append(extraArgs, "-e", v)
-	}
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		return 1, fmt.Errorf("get current directory: %w", err)
-	}
-	extraArgs = append(extraArgs, "-e", fmt.Sprintf(`{"BLOOM_DIR": "%s"}`, cwd))
-	extraArgs = append(extraArgs, "-e", fmt.Sprintf(`{"BLOOM_VERSION": "%s"}`, version))
-
-	exitCode := RunContainer(rootfs, playbookDir, playbookName, extraArgs, dryRun, tags, outputMode)
+	exitCode := RunContainer(rootfs, playbookDir, playbookName, varsJSON, extraArgs, dryRun, tags, outputMode)
 	return exitCode, nil
 }
 
@@ -168,28 +169,30 @@ func ExtractEmbeddedPlaybooksToDir(destDir string) error {
 	return extractEmbeddedPlaybooks(destDir)
 }
 
-// ConfigToAnsibleVars renders each config key as its own `-e '{"KEY": value}'`
-// argument.
-//
-// Everything goes through the JSON encoder, strings included. Formatting a
-// string with fmt produced a broken argument for any value containing a quote,
-// a backslash or a newline - RKE2_EXTRA_CONFIG and CILIUM_HELM_VALUES are
-// multi-line by design, and ansible-playbook parses a -e value that starts with
-// `{` using a YAML loader, which either folds the newlines into spaces or
-// rejects the run outright. These are argv entries, not shell words, so JSON
-// escaping is the only escaping needed.
-func ConfigToAnsibleVars(config map[string]any) ([]string, error) {
-	vars := make([]string, 0, len(config))
-	for key, value := range config {
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		// Keep URLs and shell-ish values readable in logs and in bloom.log;
-		// & is valid JSON but makes every diff harder to read.
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(map[string]any{key: value}); err != nil {
-			return nil, fmt.Errorf("encode ansible var %s: %w", key, err)
-		}
-		vars = append(vars, strings.TrimRight(buf.String(), "\n"))
+// ansibleVars encodes the variables of a run as one JSON file, and returns it
+// with the ansible-playbook arguments that load it. The process list shows
+// arguments to every user, so config values go only into the file.
+func ansibleVars(config map[string]any, extraVars []string, bloomDir, version string) (varsJSON []byte, args []string, err error) {
+	varsJSON, err = json.Marshal(config)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode ansible vars: %w", err)
 	}
-	return vars, nil
+
+	args = []string{"-e", "@/root/.ssh/" + varsFileName}
+	for _, v := range extraVars {
+		args = append(args, "-e", v)
+	}
+
+	// These values come last, so that extraVars cannot change them. Bloom offers
+	// a reboot only if the playbook reports the same run ID.
+	runVars := map[string]any{"BLOOM_DIR": bloomDir, "BLOOM_VERSION": version}
+	if runID, ok := config["bloom_run_id"]; ok {
+		runVars["bloom_run_id"] = runID
+	}
+	runJSON, err := json.Marshal(runVars)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode ansible vars of the run: %w", err)
+	}
+	args = append(args, "-e", string(runJSON))
+	return varsJSON, args, nil
 }

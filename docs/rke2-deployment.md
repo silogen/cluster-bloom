@@ -14,7 +14,7 @@ Initializes the primary cluster node with all necessary configurations:
 - Kubeconfig setup for cluster access
 
 **Configuration Files**:
-- `/etc/rancher/rke2/config.yaml`: Main RKE2 configuration
+- `/etc/rancher/rke2/config.yaml`: Main RKE2 configuration (mode `0600`, because it can contain the join token)
 - `/etc/rancher/rke2/audit/policy.yaml`: Kubernetes audit policy
 - `/var/lib/rancher/rke2/server/node-token`: Join token for additional nodes
 

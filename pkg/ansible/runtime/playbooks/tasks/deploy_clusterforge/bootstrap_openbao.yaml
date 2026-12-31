@@ -134,20 +134,24 @@
       changed_when: false
       no_log: true
 
+    # Send the token on standard input. The process list shows the arguments of
+    # kubectl exec, and the Kubernetes audit log keeps them.
     - name: Read airm CNPG user password from OpenBao
       ansible.builtin.shell: |
-        kubectl exec openbao-0 -n cf-openbao -- \
-          env BAO_TOKEN={{ openbao_root_token.stdout | quote }} \
-          bao kv get -field=value secrets/airm-cnpg-user-password
+        kubectl exec -i openbao-0 -n cf-openbao -- \
+          sh -c 'read -r BAO_TOKEN && export BAO_TOKEN && bao kv get -field=value secrets/airm-cnpg-user-password'
+      args:
+        stdin: "{{ openbao_root_token.stdout }}"
       register: airm_cnpg_password
       changed_when: false
       no_log: true
 
     - name: Read aiwb CNPG user password from OpenBao
       ansible.builtin.shell: |
-        kubectl exec openbao-0 -n cf-openbao -- \
-          env BAO_TOKEN={{ openbao_root_token.stdout | quote }} \
-          bao kv get -field=value secrets/aiwb-cnpg-user-password
+        kubectl exec -i openbao-0 -n cf-openbao -- \
+          sh -c 'read -r BAO_TOKEN && export BAO_TOKEN && bao kv get -field=value secrets/aiwb-cnpg-user-password'
+      args:
+        stdin: "{{ openbao_root_token.stdout }}"
       register: aiwb_cnpg_password
       changed_when: false
       no_log: true

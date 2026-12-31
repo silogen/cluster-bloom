@@ -10,7 +10,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testEphemeralKeyLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBloomEphemeralTestKeyPlaceholder00000 bloom-ephemeral@localhost # bloom-ephemeral-key\n"
@@ -300,5 +302,111 @@ func TestCleanupReportsUnrestorableBackup(t *testing.T) {
 	}
 	if !bytes.Equal(got, live) {
 		t.Errorf("authorized_keys after a failed Cleanup() = %d bytes, want the %d-byte pre-cleanup content left intact", len(got), len(live))
+	}
+}
+
+// Nobody may read the output, for example when a pager waits for the operator.
+// A write to a full pipe then blocks, and it must not delay the restore.
+func TestCleanupRestoresAnEmptyFileWhileOutputIsBlocked(t *testing.T) {
+	m := newTestManager(t)
+	seedInstalledState(t, m)
+	if err := os.WriteFile(m.AuthorizedKeysBackup, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd := int(writer.Fd())
+	syscall.SetNonblock(fd, true)
+	for err = nil; err == nil; {
+		_, err = syscall.Write(fd, make([]byte, 4096))
+	}
+	syscall.SetNonblock(fd, false)
+	stdout := os.Stdout
+	os.Stdout = writer
+	done := make(chan error)
+	go func() { done <- m.Cleanup() }()
+
+	restored := false
+	for deadline := time.Now().Add(2 * time.Second); !restored && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		info, err := os.Stat(m.AuthorizedKeysPath)
+		restored = err == nil && info.Size() == 0
+	}
+	reader.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Cleanup() error = %v", err)
+	}
+	os.Stdout = stdout
+
+	if !restored {
+		t.Error("Cleanup() did not restore authorized_keys while the output was blocked")
+	}
+}
+
+// The signal handler can run Cleanup before the main goroutine runs Setup.
+func TestSetupAfterCleanupInstallsNoKey(t *testing.T) {
+	m := newTestManager(t)
+	m.isInstalled = false
+	keys := authorizedKeysFixture(1)
+	if err := os.WriteFile(m.AuthorizedKeysPath, keys, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Cleanup(); err != nil {
+		t.Fatalf("Cleanup() error = %v", err)
+	}
+	if err := m.Setup(); err == nil {
+		t.Error("Setup() after Cleanup() = nil, want an error")
+	}
+
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); !bytes.Equal(got, keys) {
+		t.Errorf("authorized_keys changed after Cleanup():\n%s", got)
+	}
+}
+
+// The write of authorized_keys can fail after the rename, when the key is
+// already active. The FIFO holds the install after its checks, so that the test
+// can make the directory unreadable, which fails only the last step.
+func TestCleanupRestoresAfterInstallFailsLate(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read each directory")
+	}
+	m := newTestManager(t)
+	m.isInstalled = false
+	keys := authorizedKeysFixture(1)
+	if err := os.WriteFile(m.AuthorizedKeysPath, keys, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(m.PublicKeyPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sshDir := filepath.Dir(m.AuthorizedKeysPath)
+
+	done := make(chan error)
+	go func() { done <- m.installPublicKey() }()
+	fifo, err := os.OpenFile(m.PublicKeyPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sshDir, 0300); err != nil {
+		t.Fatal(err)
+	}
+	fifo.WriteString(testEphemeralKeyLine)
+	fifo.Close()
+	err = <-done
+	os.Chmod(sshDir, 0700)
+
+	if err == nil {
+		t.Fatal("installPublicKey() = nil, want an error")
+	}
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); bytes.Equal(got, keys) {
+		t.Fatal("the key is not active, so the test does not cover the late failure")
+	}
+	if err := m.Cleanup(); err != nil {
+		t.Errorf("Cleanup() error = %v", err)
+	}
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); !bytes.Equal(got, keys) {
+		t.Errorf("authorized_keys after Cleanup():\n%s\nwant:\n%s", got, keys)
 	}
 }

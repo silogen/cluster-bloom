@@ -46,4 +46,4 @@ jobs:
 
       - name: Logs
         run: |
-          sudo bash qemu-vm/ssh-vm.sh tail -n 20 bloom.log
+          sudo bash qemu-vm/ssh-vm.sh sudo tail -n 20 bloom.log

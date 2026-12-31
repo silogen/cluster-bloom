@@ -12,6 +12,7 @@ import (
 
 	"github.com/silogen/cluster-bloom/pkg/ansible/runtime"
 	"github.com/silogen/cluster-bloom/pkg/config"
+	"github.com/silogen/cluster-bloom/pkg/fileutil"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 )
@@ -486,7 +487,7 @@ func runPlaybookDirect(playbookPath string) {
 		mode = runtime.OutputVerbose
 	}
 
-	var allVars []string
+	var cfg map[string]any
 	runID := newBloomRunID()
 
 	if configFile != "" {
@@ -495,23 +496,18 @@ func runPlaybookDirect(playbookPath string) {
 			fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
 			os.Exit(1)
 		}
-		var cfg map[string]any
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "Error parsing config: %v\n", err)
 			os.Exit(1)
 		}
-		cfgVars, err := runtime.ConfigToAnsibleVars(cfg)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error encoding config: %v\n", err)
-			os.Exit(1)
-		}
-		allVars = append(allVars, cfgVars...)
 	}
 
-	allVars = append(allVars, extraVars...)
-	allVars = append(allVars, fmt.Sprintf(`{"bloom_run_id": %q}`, runID))
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	cfg["bloom_run_id"] = runID
 
-	exitCode, err := runtime.RunPlaybookDirect(playbookPath, dryRun, tags, allVars, mode, Version)
+	exitCode, err := runtime.RunPlaybookDirect(playbookPath, dryRun, tags, cfg, extraVars, mode, Version)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -560,7 +556,7 @@ func exportPlaybook(cfg config.Config, playbookName string) error {
 	if err != nil {
 		return fmt.Errorf("marshal vars: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(outDir, "bloom-vars.yaml"), varsBytes, 0644); err != nil {
+	if err := fileutil.WriteAtomically(filepath.Join(outDir, "bloom-vars.yaml"), varsBytes, 0600); err != nil {
 		return fmt.Errorf("write vars: %w", err)
 	}
 

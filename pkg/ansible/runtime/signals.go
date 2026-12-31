@@ -71,6 +71,9 @@ var globalCriticalSection = &CriticalSection{
 // InitSignalHandling sets up global signal handling for graceful shutdown
 func InitSignalHandling() {
 	signal.Notify(globalCriticalSection.signalChan, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
+	// Without a handler, a write to a closed output pipe kills bloom before the
+	// cleanup. signal.Ignore is not an option, because child processes inherit it.
+	signal.Notify(make(chan os.Signal), syscall.SIGPIPE)
 	go dispatchSignals(globalCriticalSection.signalChan)
 }
 
@@ -87,6 +90,13 @@ func dispatchSignals(ch <-chan os.Signal) {
 // handleSignal processes received signals
 func handleSignal(sig os.Signal) {
 	globalCriticalSection.mu.Lock()
+
+	// A closed terminal can send more than one SIGHUP, for example through sudo.
+	// One that follows an earlier signal is not a request to force the exit.
+	if sig == syscall.SIGHUP && (globalCriticalSection.exiting || globalCriticalSection.pendingExit) {
+		globalCriticalSection.mu.Unlock()
+		return
+	}
 
 	if globalCriticalSection.exiting {
 		// Signal received while pre-exit cleanup is running - force exit
@@ -115,11 +125,12 @@ func handleSignal(sig os.Signal) {
 		}
 	} else {
 		// Not in critical section - exit immediately
-		fmt.Fprintf(os.Stderr, "\n✋ Interrupted - exiting...\n")
 		code := getSignalExitCode(sig)
 		globalCriticalSection.exiting = true
 		globalCriticalSection.mu.Unlock()
+		// Print after the hook, because a write to a full output pipe blocks.
 		hookFailed := runPreExitHook()
+		fmt.Fprintf(os.Stderr, "\n✋ Interrupted - exiting...\n")
 		exitFunc(exitCodeAfterHook(hookFailed, code))
 	}
 }

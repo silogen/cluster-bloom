@@ -252,7 +252,7 @@
       audit-policy-file: "/etc/rancher/rke2/audit-policy.yaml"
       resolv-conf: "/etc/rancher/rke2/resolv.conf"
     dest: /etc/rancher/rke2/config.yaml
-    mode: "0644"
+    mode: "0600"
 
 - name: Append extra RKE2 config
   blockinfile:
@@ -260,6 +260,7 @@
     block: "{{ RKE2_EXTRA_CONFIG }}"
     marker: "# {mark} ANSIBLE MANAGED BLOCK - extra config"
   when: RKE2_EXTRA_CONFIG != ""
+  no_log: true
 
 # A node that registers before its Cilium agent has programmed the BPF datapath
 # can be handed pods whose endpoint is created but never wired up: the CNI ADD

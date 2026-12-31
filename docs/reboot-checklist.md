@@ -719,7 +719,7 @@ echo "=== RKE2 Service Recovery ==="
 
 # Check which RKE2 service should be running
 if [ -f /etc/rancher/rke2/config.yaml ]; then
-    if grep -q "server:" /etc/rancher/rke2/config.yaml; then
+    if sudo grep -q "server:" /etc/rancher/rke2/config.yaml; then
         EXPECTED_SERVICE="rke2-agent"
         NODE_TYPE="worker"
     else

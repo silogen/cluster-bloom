@@ -3,7 +3,6 @@
 package runtime
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func RunContainer(rootfs, playbookDir, playbook string, extraArgs []string, dryRun bool, tags string, outputMode OutputMode) int {
+func RunContainer(rootfs, playbookDir, playbook string, varsJSON []byte, extraArgs []string, dryRun bool, tags string, outputMode OutputMode) int {
 	// Detect the actual user (not root if using sudo)
 	actualUser := os.Getenv("SUDO_USER")
 	if actualUser == "" {
@@ -31,42 +30,13 @@ func RunContainer(rootfs, playbookDir, playbook string, extraArgs []string, dryR
 		cwd = ""
 	}
 
-	// Setup ephemeral SSH key on HOST before starting container
+	// Ephemeral SSH key on HOST. runWithCleanup installs it before the container starts
 	fmt.Printf("🔑 Setting up ephemeral SSH key...\n")
 	sshManager, err := ssh.NewEphemeralSSHManager(cwd, actualUser)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create SSH manager: %v\n", err)
 		return 1
 	}
-	if err := sshManager.Setup(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to setup ephemeral SSH on host: %v\n", err)
-		return 1
-	}
-
-	// Register pre-exit hook so SSH cleanup happens before signal termination.
-	// Must be registered before InitSignalHandling so a signal arriving during
-	// the window between the two calls cannot fire a nil hook.
-	SetPreExitHook(func() error {
-		if err := sshManager.Cleanup(); err != nil {
-			fmt.Fprintf(os.Stderr, "🔥 CRITICAL: Host SSH cleanup failed: %v\n", err)
-			return err
-		}
-		fmt.Printf("✅ Host SSH cleanup completed successfully - original authorized_keys restored!\n")
-		return nil
-	})
-
-	// Initialize global signal handling for graceful shutdown
-	InitSignalHandling()
-
-	// Ensure SSH cleanup happens when function exits
-	defer func() {
-		if err := sshManager.Cleanup(); err != nil {
-			fmt.Fprintf(os.Stderr, "Error during host SSH cleanup: %v\n", err)
-			// Don't exit with error on cleanup failure during defer
-		} else {
-			fmt.Printf("✅ Host SSH cleanup completed successfully - original authorized_keys restored!\n")
-		}
-	}()
 
 	childArgs := []string{"__child__", rootfs, playbookDir, playbook, actualUser, cwd, string(outputMode)}
 	if dryRun {
@@ -88,6 +58,49 @@ func RunContainer(rootfs, playbookDir, playbook string, extraArgs []string, dryR
 		Unshareflags: syscall.CLONE_NEWNS,
 	}
 
+	return runWithCleanup(sshManager, varsJSON, cmd)
+}
+
+// runWithCleanup installs the ephemeral key and runs cmd with the variables file
+// in place. It removes both on every exit path, signals included.
+func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *exec.Cmd) int {
+	vars := &varsFile{path: filepath.Join(filepath.Dir(sshManager.PrivateKeyPath), varsFileName)}
+
+	// Register pre-exit hook so SSH cleanup happens before signal termination.
+	// Must be registered before InitSignalHandling so a signal arriving during
+	// the window between the two calls cannot fire a nil hook.
+	SetPreExitHook(func() error {
+		if err := cleanUpRun(sshManager, vars); err != nil {
+			fmt.Fprintf(os.Stderr, "🔥 CRITICAL: Host SSH cleanup failed: %v\n", err)
+			return err
+		}
+		fmt.Printf("✅ Host SSH cleanup completed successfully - original authorized_keys restored!\n")
+		return nil
+	})
+
+	// Initialize global signal handling for graceful shutdown
+	InitSignalHandling()
+
+	// Ensure SSH cleanup happens when function exits
+	defer func() {
+		if err := cleanUpRun(sshManager, vars); err != nil {
+			fmt.Fprintf(os.Stderr, "Error during host SSH cleanup: %v\n", err)
+			// Don't exit with error on cleanup failure during defer
+		} else {
+			fmt.Printf("✅ Host SSH cleanup completed successfully - original authorized_keys restored!\n")
+		}
+	}()
+
+	if err := sshManager.Setup(); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to setup ephemeral SSH on host: %v\n", err)
+		return 1
+	}
+
+	if err := vars.write(varsJSON); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to write the Ansible variables file: %v\n", err)
+		return 1
+	}
+
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return exitErr.ExitCode()
@@ -96,6 +109,16 @@ func RunContainer(rootfs, playbookDir, playbook string, extraArgs []string, dryR
 		return 1
 	}
 	return 0
+}
+
+// cleanUpRun restores authorized_keys first, because that must not wait for a
+// work directory that does not respond. A forced exit during this function can
+// leave the private key and the variables file behind.
+func cleanUpRun(sshManager *ssh.EphemeralSSHManager, vars *varsFile) error {
+	err := sshManager.Cleanup()
+	vars.remove()
+	os.Remove(filepath.Dir(vars.path)) // Fails if the directory is not empty
+	return err
 }
 
 func RunChild() {
@@ -220,7 +243,7 @@ func RunChild() {
 	if workDir != "" {
 		logPath := "/host" + workDir + "/bloom.log"
 		var err error
-		logFile, err = os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+		logFile, err = openLogFile(logPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to open bloom.log at %s: %v\n", logPath, err)
 			logFile = nil
@@ -232,11 +255,8 @@ func RunChild() {
 		}
 	}()
 
-	// Parse config values from extraArgs for post-deployment messaging
-	configMap := parseConfigFromExtraArgs(extraArgs)
-
 	// Create output processor
-	processor := NewOutputProcessor(outputMode, logFile, configMap)
+	processor := NewOutputProcessor(outputMode, logFile)
 
 	cmd := exec.Command(ansiblePlaybookPath(), ansibleArgs...)
 	cmd.Stdin = os.Stdin
@@ -291,6 +311,20 @@ func RunChild() {
 	processor.PrintSummary()
 }
 
+// openLogFile opens the log for the owner only. The mode argument of OpenFile
+// applies only to a new file, so an existing file needs the Chmod.
+func openLogFile(path string) (*os.File, error) {
+	logFile, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := logFile.Chmod(0600); err != nil {
+		logFile.Close()
+		return nil, err
+	}
+	return logFile, nil
+}
+
 func pivotRoot(newRoot string) error {
 	if err := syscall.Mount(newRoot, newRoot, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("bind mount newRoot: %w", err)
@@ -315,29 +349,4 @@ func pivotRoot(newRoot string) error {
 	}
 
 	return os.RemoveAll(putOld)
-}
-
-// parseConfigFromExtraArgs extracts configuration values from Ansible extra vars
-// Extra vars are in the format: -e {"KEY": "value"}
-func parseConfigFromExtraArgs(extraArgs []string) map[string]string {
-	config := make(map[string]string)
-
-	for i := 0; i < len(extraArgs); i++ {
-		if extraArgs[i] == "-e" && i+1 < len(extraArgs) {
-			// Parse JSON extra var
-			var varMap map[string]interface{}
-			if err := json.Unmarshal([]byte(extraArgs[i+1]), &varMap); err == nil {
-				// Extract values we care about
-				if val, ok := varMap["CLUSTERFORGE_RELEASE"].(string); ok {
-					config["CLUSTERFORGE_RELEASE"] = val
-				}
-				if val, ok := varMap["DOMAIN"].(string); ok {
-					config["DOMAIN"] = val
-				}
-			}
-			i++ // Skip the next argument as we've already processed it
-		}
-	}
-
-	return config
 }

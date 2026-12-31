@@ -52,7 +52,7 @@ Start by setting up your first control plane node with bloom. This node will ser
 1. Create your initial `bloom.yaml` configuration
 2. Run `sudo ./bloom cli bloom.yaml` to initialize the cluster
 3. After setup completes, bloom will generate an `additional_node_command.txt` file in your bloom directory
-4. This file contains the join token and server IP needed for additional nodes
+4. This file contains the join token and server IP needed for additional nodes. Only its owner can read it, so use `sudo cat additional_node_command.txt`
 
 ---
 
@@ -73,7 +73,7 @@ For high availability, add additional control plane nodes **before** adding work
 
 ### Create `bloom.yaml` for Additional Control Plane Nodes
 
-Copy the join token, server IP, and domain from `additional_node_command.txt` generated on your first control plane node to each additional node, then create the configuration on the additional node:
+Copy the join token, server IP, and domain from `additional_node_command.txt` (read it with `sudo cat`) generated on your first control plane node to each additional node, then create the configuration on the additional node:
 
 **For CPU Control Plane Node:**
 
@@ -236,7 +236,7 @@ This step configures cluster-wide services, networking, and other essential comp
 ## Troubleshooting
 
 **Control plane node fails to join**
-- Verify the join token and server IP from `additional_node_command.txt`
+- Verify the join token and server IP from `sudo cat additional_node_command.txt`
 - Ensure `CONTROL_PLANE: true` is set in bloom.yaml
 - Check network connectivity between nodes
 

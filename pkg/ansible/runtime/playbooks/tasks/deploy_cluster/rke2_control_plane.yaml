@@ -11,6 +11,7 @@
       server: https://{{ SERVER_IP }}:9345
       token: {{ JOIN_TOKEN }}
     marker: "# {mark} ANSIBLE MANAGED BLOCK - join config"
+  no_log: true
 
 - name: "Install RKE2 server (control plane){% if RKE2_VERSION is defined and RKE2_VERSION != '' %} ({{ RKE2_VERSION }}){% else %} (latest){% endif %}"
   shell: |
