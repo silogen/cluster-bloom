@@ -98,15 +98,22 @@ When policy state is `none`, Bloom additionally:
    kernel for the host's flavor, writes `/var/lib/bloom/reboot-required.json`,
    and ends the play. Rerun Bloom after reboot so DKMS can build against
    headers the mirror still serves.
-2. **ROCm repository cleanup** — Removes `/etc/apt/sources.list.d/rocm.list`
-   before the driver-only install so `amdgpu-install` does not enable a host
-   ROCm runtime repository.
+2. **ROCm repository cleanup** — The `amdgpu-install` package creates
+   `/etc/apt/sources.list.d/rocm.list`. Bloom removes this file after it
+   installs the package, so that the host does not get a ROCm runtime
+   repository. If the file existed before, Bloom does not change it. If a run
+   stops between these two steps, the file stays. Delete it if it breaks
+   `apt-get update`.
 3. **Running-kernel apt pin (OCI images)** — Writes a temporary preference file
    at `/etc/apt/preferences.d/00_bloom_amdgpu_kernel` so `amdgpu-install`'s
    internal apt calls can install `linux-headers` and, when present,
    `linux-modules-extra` for the running kernel on images that otherwise pin
    kernel packages to a lower priority. Bloom removes the file when the install
    finishes.
+
+Each step that uses apt waits up to 5 minutes when another process holds the apt
+lock, then stops with an error. See
+[Apt lock and package sources](installation-guide.md#apt-lock-and-package-sources).
 
 ## Standalone AMD-SMI
 

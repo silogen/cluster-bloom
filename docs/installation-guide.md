@@ -169,8 +169,9 @@ Bloom retains an exact supported AMD DKMS driver or installs production driver
 `31.40.0` with `amdgpu-install --usecase=dkms`. It does not install host ROCm,
 HIP, SDK, or workload libraries. Standalone AMD-SMI is enabled by default.
 On a fresh node Bloom may upgrade the kernel when headers for the running
-release are unavailable, remove a stale `rocm.list` apt source, and apply a
-temporary apt pin so OCI images can install kernel headers for DKMS; see
+release are unavailable, remove the `rocm.list` apt source that its own
+`amdgpu-install` package created, and apply a temporary apt pin so OCI images
+can install kernel headers for DKMS; see
 [GPU Driver Support — fresh-node install details](gpu-driver-support.md#fresh-node-install-details).
 
 For the full GPU driver compatibility table, see
@@ -531,6 +532,19 @@ kubectl delete pod rocm-test
 ```
 
 ## Troubleshooting
+
+### Apt Lock and Package Sources
+
+If another process, such as unattended-upgrades, holds an apt lock, bloom waits
+up to 5 minutes. Then it stops with an error that names the lock file and the
+process. Bloom does not stop the process and does not delete the lock file. Wait
+until the process ends, or correct it if it hangs, then run bloom again.
+
+Bloom does not disable or delete the package sources of the operator, and it does
+not accept repositories without a valid signature. If a source causes an error in
+`apt-get update`, bloom stops with that error. Correct or remove the source, then
+run bloom again. If apt reports that dpkg was interrupted, run
+`sudo dpkg --configure -a` first.
 
 ### DNS Resolution Issues
 
