@@ -45,8 +45,7 @@ func (f *varsFile) write(data []byte) error {
 	return fileutil.WriteAtomically(f.path, data, 0600)
 }
 
-// remove only warns on failure, because the caller must continue with the
-// restore of authorized_keys.
+// remove only warns on failure, so that the exit code of the run stays the same.
 func (f *varsFile) remove() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

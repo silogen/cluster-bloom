@@ -152,8 +152,9 @@ Every local user can read the arguments of a process. Bloom therefore writes
 all configuration values, `JOIN_TOKEN` and `DOCKERHUB_TOKEN` included, to
 `ssh/ansible-vars.json` with mode `0600`. The `ansible-playbook` argv holds only
 `-e @/root/.ssh/ansible-vars.json`. Bloom removes the file when the run ends,
-also on a signal, before it restores `authorized_keys`. A failed removal prints
-a warning and must not stop that restore. The Go layer does not print the
+also on a signal, after it restores `authorized_keys`. Keep that order: the
+restore must not wait for the work directory. A failed removal prints
+a warning. The Go layer does not print the
 config. Keep it that way. The `-e` values that an operator gives to `bloom run`
 stay in the argv, so a secret belongs in a `--config` file.
 

@@ -74,8 +74,7 @@ func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *e
 	// Must be registered before InitSignalHandling so a signal arriving during
 	// the window between the two calls cannot fire a nil hook.
 	SetPreExitHook(func() error {
-		vars.remove()
-		if err := sshManager.Cleanup(); err != nil {
+		if err := cleanUpRun(sshManager, vars); err != nil {
 			fmt.Fprintf(os.Stderr, "🔥 CRITICAL: Host SSH cleanup failed: %v\n", err)
 			return err
 		}
@@ -88,8 +87,7 @@ func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *e
 
 	// Ensure SSH cleanup happens when function exits
 	defer func() {
-		vars.remove()
-		if err := sshManager.Cleanup(); err != nil {
+		if err := cleanUpRun(sshManager, vars); err != nil {
 			fmt.Fprintf(os.Stderr, "Error during host SSH cleanup: %v\n", err)
 			// Don't exit with error on cleanup failure during defer
 		} else {
@@ -110,6 +108,16 @@ func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *e
 		return 1
 	}
 	return 0
+}
+
+// cleanUpRun restores authorized_keys first, because that must not wait for a
+// work directory that does not respond. A forced exit during this function can
+// leave the private key and the variables file behind.
+func cleanUpRun(sshManager *ssh.EphemeralSSHManager, vars *varsFile) error {
+	err := sshManager.Cleanup()
+	vars.remove()
+	os.Remove(filepath.Dir(vars.path)) // Fails if the directory is not empty
+	return err
 }
 
 func RunChild() {

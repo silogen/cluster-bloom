@@ -194,6 +194,42 @@ func TestVarsFileRemovalFailureStillRestoresAuthorizedKeys(t *testing.T) {
 	}
 }
 
+func TestBlockedVarsFileDoesNotDelayTheRestore(t *testing.T) {
+	manager, varsPath := newRunFixture(t)
+	vars := &varsFile{path: varsPath}
+	if err := vars.write([]byte(`{"JOIN_TOKEN":"secret"}`)); err != nil {
+		t.Fatal(err)
+	}
+	SetPreExitHook(func() error { return cleanUpRun(manager, vars) })
+	exitCodes := make(chan int, 2)
+	exitFunc = func(code int) { exitCodes <- code }
+	signals := make(chan os.Signal)
+	defer close(signals)
+	go dispatchSignals(signals)
+
+	// A write that hangs on the work directory holds this lock.
+	vars.mu.Lock()
+	signals <- os.Interrupt
+	waitFor(t, "the restore of authorized_keys", func() bool {
+		content, err := os.ReadFile(manager.AuthorizedKeysPath)
+		return err == nil && string(content) == originalAuthorizedKeys
+	})
+
+	signals <- os.Interrupt
+	if code := <-exitCodes; code != 130 {
+		t.Errorf("forced exit code = %d, want 130", code)
+	}
+	// A forced exit can leave this file behind, but not a usable key.
+	if _, err := os.Stat(varsPath); err != nil {
+		t.Errorf("the test did not block the removal: %v", err)
+	}
+	assertAuthorizedKeysRestored(t, manager)
+
+	vars.mu.Unlock()
+	<-exitCodes
+	assertRunFilesGone(t, manager)
+}
+
 func TestOpenLogFileNarrowsAnExistingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bloom.log")
 	if err := os.WriteFile(path, []byte("old\n"), 0644); err != nil {
