@@ -20,8 +20,8 @@
 - name: Normalize operator-supplied Cilium helm values
   set_fact:
     # CILIUM_HELM_VALUES arrives as a real mapping from bloom.yaml, but as a
-    # raw YAML string from the web UI textarea and from environment overrides -
-    # neither can express a nested map natively. Accept both.
+    # raw YAML string from environment overrides, which cannot express a nested
+    # map natively. Accept both.
     #
     # `default({}, true)` in the test folds an empty string (and an unset key)
     # to {} before the string check, so from_yaml is never handed an empty

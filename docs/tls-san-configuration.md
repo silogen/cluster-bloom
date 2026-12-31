@@ -19,7 +19,7 @@ ADDITIONAL_TLS_SAN_URLS:
 ## Key Features
 
 - **Array Format**: Clean YAML array syntax (no more comma-separated strings)
-- **Real-time Validation**: UI prevents wildcard domains with immediate feedback
+- **Validation**: Bloom rejects wildcard domains when it reads `bloom.yaml`
 - **Automatic Base Domain**: System automatically includes `k8s.<DOMAIN>`
 - **RKE2 Integration**: Domains are added to RKE2's certificate configuration
 - **Wildcard Protection**: Blocks `*.domain.com` patterns that break RKE2
@@ -65,14 +65,8 @@ ADDITIONAL_TLS_SAN_URLS:
 - `invalid` (no top-level domain)
 - `example.c` (TLD too short)
 
-## UI Validation
-
-The Bloom UI provides real-time validation:
-
-- **Green Border**: Valid domain entered
-- **Red Border**: Invalid domain (with error message)
-- **Error Message**: Clear explanation of validation issue
-- **Form Blocking**: Cannot generate config until all domains are valid
+Bloom stops with an error message before it changes the node if a domain is
+invalid.
 
 ## Generated Certificate
 

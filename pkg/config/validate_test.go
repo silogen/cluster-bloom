@@ -115,8 +115,8 @@ func TestValidateCiliumHelmValues(t *testing.T) {
 		"nested map": map[string]any{
 			"hubble": map[string]any{"enabled": true, "relay": map[string]any{"enabled": true}},
 		},
-		// What the web UI textarea and environment overrides send: neither can
-		// express a nested map natively.
+		// What environment overrides send: they cannot express a nested map
+		// natively.
 		"yaml string": "hubble:\n  enabled: true\n  relay:\n    enabled: true\n",
 	}
 	for name, value := range valid {

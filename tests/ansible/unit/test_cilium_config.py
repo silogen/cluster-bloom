@@ -171,9 +171,9 @@ def test_user_values_merge_recursively_into_bloom_default(
 
 
 def test_string_valued_input_is_accepted(fake_rke2_manifests, ansible_runner_factory):
-    """The web UI textarea and environment overrides send raw YAML text.
+    """Environment overrides send raw YAML text.
 
-    Neither can express a nested map natively, so the task has to parse it.
+    They cannot express a nested map natively, so the task has to parse it.
     """
     assert (
         run_cilium_config(

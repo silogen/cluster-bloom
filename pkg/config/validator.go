@@ -106,9 +106,8 @@ func Validate(cfg Config) []string {
 				// Plain string, no pattern validation
 			case "map":
 				// Accept a real mapping, or a YAML string that parses to one.
-				// The string form is what the web UI textarea and environment
-				// variable overrides produce - neither can express a nested map
-				// natively.
+				// The string form is what environment variable overrides produce,
+				// because they cannot express a nested map natively.
 				if isString {
 					if strings.TrimSpace(strVal) != "" {
 						var parsed any

@@ -11,9 +11,9 @@
 # the current boot and no security update ever fires.
 #
 # This runs at the end of node preparation rather than at the end of
-# packages.yaml because gpu_rocm.yaml also installs through apt, for several
-# minutes on a GPU node. Re-arming earlier would put the timer back into the
-# lock contention the stop block exists to avoid.
+# packages.yaml because the gpu_*.yaml tasks also install through apt, for
+# several minutes on a GPU node. Re-arming earlier would put the timer back into
+# the lock contention the stop block exists to avoid.
 
 # masked: false because some images ship these units masked. systemctl enable
 # fails on a masked unit, which stopped bloom on those nodes.
