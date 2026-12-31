@@ -130,25 +130,12 @@ verification behavior.
 - **Stable aliases**: Full `/dev/disk/by-id/...` paths are supported and preferred where device names may change
 - **Note**: Also skips NVMe drive availability checks
 
-### Step Control Configuration
+### Removed Fields
 
-> **⚠️ Pending Implementation**: `DISABLED_STEPS` and `ENABLED_STEPS` are not yet active.
-> These fields are reserved for a future release and have no effect in the current version.
+Bloom no longer accepts `DISABLED_STEPS` and `ENABLED_STEPS`. They had no effect. Remove them from `bloom.yaml`, also when the value is empty. If you do not, validation stops with `Unknown configuration key`.
 
-#### DISABLED_STEPS *(pending implementation)*
-- **Type**: String (comma-separated step IDs)
-- **Default**: None
-- **Description**: Comma-separated list of step IDs to skip during installation
-- **Example**: `DISABLED_STEPS: "install-longhorn,install-metallb"`
-- **Mutually Exclusive With**: `ENABLED_STEPS`
-
-#### ENABLED_STEPS *(pending implementation)*
-- **Type**: String (comma-separated step IDs)
-- **Default**: None
-- **Description**: Comma-separated list of step IDs to execute (all others skipped)
-- **Example**: `ENABLED_STEPS: "install-rke2,configure-kubeconfig"`
-- **Mutually Exclusive With**: `DISABLED_STEPS`
-- **Use Case**: Targeted operations or troubleshooting
+- To skip the `/var/lib/rancher` partition size check (`HasSufficientRancherPartitionStep` in `DISABLED_STEPS`), set [`SKIP_RANCHER_PARTITION_CHECK: true`](#skip_rancher_partition_check).
+- To run only a part of the installation, use playbook tags, for example `sudo ./bloom cli bloom.yaml --tags validate_node`.
 
 ### Container Registry Configuration
 
@@ -557,7 +544,6 @@ sudo ./bloom --config bloom.yaml --domain custom.example.com
 
 ### Mutually Exclusive Fields
 
-- `DISABLED_STEPS` and `ENABLED_STEPS` cannot both be set *(pending implementation)*
 - `USE_CERT_MANAGER: true` and `CERT_OPTION: "existing"` cannot both be set
 
 ### Conditional Requirements
@@ -688,7 +674,6 @@ RANCHER_DISK: "/dev/nvme2n1"  # Optional for control plane
 FIRST_NODE: true
 GPU_NODE: false
 NO_DISKS_FOR_CLUSTER: true
-DISABLED_STEPS: "install-longhorn,install-metallb,install-clusterforge"
 ```
 
 ### First Node with DockerHub Credentials (Avoiding Rate Limits)

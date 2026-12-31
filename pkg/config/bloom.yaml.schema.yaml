@@ -290,19 +290,6 @@ schema:
       desc: "Extra Cilium helm values, merged recursively over bloom's own (yours win on conflict) and rendered into spec.valuesContent of the rke2-cilium HelmChartConfig. Applied on the first node only."
       section: "⚙️ Advanced Configuration"
 
-    # 💻 Command Line Options
-    DISABLED_STEPS:
-      type: str
-      default: ""
-      desc: Comma-separated list of step names to skip
-      section: "💻 Command Line Options"
-
-    ENABLED_STEPS:
-      type: str
-      default: ""
-      desc: Comma-separated list of steps to run
-      section: "💻 Command Line Options"
-
 # ========================================
 # Type Definitions
 # ========================================
@@ -634,8 +621,6 @@ types:
 # ========================================
 
 constraints:
-  - mutually_exclusive: [DISABLED_STEPS, ENABLED_STEPS]
-
   # Storage configuration - NO_DISKS_FOR_CLUSTER is mutually exclusive with disk options;
   # CLUSTER_DISKS and CLUSTER_PREMOUNTED_DISKS may be used together.
   - mutually_exclusive: [NO_DISKS_FOR_CLUSTER, CLUSTER_DISKS]
