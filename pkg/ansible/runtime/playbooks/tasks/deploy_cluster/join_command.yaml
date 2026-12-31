@@ -11,15 +11,15 @@
   no_log: true
 
 # copy creates a new file with the default mode and sets the final mode later.
-# It keeps the mode of an existing file, so create the file empty first.
+# It keeps the mode of an existing file, so create the file empty first. The file
+# module is not safe here, because it changes the target of a symbolic link.
 - name: Restrict additional node command file to its owner
-  file:
-    path: "{{ BLOOM_DIR }}/additional_node_command.txt"
-    state: touch
+  copy:
+    content: ""
+    dest: "{{ BLOOM_DIR }}/additional_node_command.txt"
     owner: "{{ bloom_effective_user }}"
     mode: "0600"
-    access_time: preserve
-    modification_time: preserve
+  become: no
 
 - name: Create additional node command file
   copy:

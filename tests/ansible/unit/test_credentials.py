@@ -149,18 +149,14 @@ def test_rke2_config_hides_the_join_token(fake_rke2_root, run_tasks, task_file):
     assert_hidden("extrasecret", output)
 
 
-@pytest.mark.parametrize("exists", [True, False])
-def test_join_command_file_hides_the_join_token(run_tasks, tmp_path, exists):
+@pytest.fixture
+def write_join_command(run_tasks, tmp_path):
     node_token = Path("/var/lib/rancher/rke2/server/node-token")
     node_token.parent.mkdir(parents=True, exist_ok=True)
     node_token.write_text(JOIN_TOKEN + "\n")
-    command_file = tmp_path / "additional_node_command.txt"
-    if exists:
-        command_file.write_text("old\n")
-        command_file.chmod(0o644)
 
-    try:
-        output = run_tasks(
+    def _write():
+        return run_tasks(
             "deploy_cluster/join_command.yaml",
             [
                 "Get join token",
@@ -175,13 +171,43 @@ def test_join_command_file_hides_the_join_token(run_tasks, tmp_path, exists):
                 "bloom_effective_user": "root",
             },
         )
-    finally:
-        node_token.unlink()
+
+    yield _write
+
+    node_token.unlink()
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_join_command_file_hides_the_join_token(write_join_command, tmp_path, exists):
+    command_file = tmp_path / "additional_node_command.txt"
+    if exists:
+        command_file.write_text("old\n")
+        command_file.chmod(0o644)
+
+    output = write_join_command()
 
     assert mode(command_file) == 0o600
     assert command_file.read_text().count(f"JOIN_TOKEN: {JOIN_TOKEN}\\n") == 4
     assert_hidden(JOIN_TOKEN, output)
     assert "sudo cat additional_node_command.txt" in output
+
+
+def test_join_command_file_does_not_change_a_link_target(write_join_command, tmp_path):
+    target = tmp_path / "target"
+    target.write_text("keep\n")
+    target.chmod(0o644)
+    os.chown(target, 1234, 1234)
+    command_file = tmp_path / "additional_node_command.txt"
+    command_file.symlink_to(target)
+
+    write_join_command()
+
+    after = target.stat()
+    assert (after.st_uid, after.st_gid, mode(target)) == (1234, 1234, 0o644)
+    assert target.read_text() == "keep\n"
+    assert not command_file.is_symlink()
+    assert mode(command_file) == 0o600
+    assert JOIN_TOKEN in command_file.read_text()
 
 
 @pytest.mark.parametrize("task_file,name", [
