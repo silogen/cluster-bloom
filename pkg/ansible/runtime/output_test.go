@@ -30,7 +30,7 @@ import (
 
 func processClean(t *testing.T, input string) (*OutputProcessor, string) {
 	t.Helper()
-	p := NewOutputProcessor(OutputClean, nil, nil)
+	p := NewOutputProcessor(OutputClean, nil)
 	var out bytes.Buffer
 	if err := p.ProcessStream(strings.NewReader(input), &out); err != nil {
 		t.Fatalf("ProcessStream: %v", err)
@@ -152,7 +152,7 @@ func TestProcessStreamHandlesLongAndUnterminatedLines(t *testing.T) {
 func TestProcessStreamShowsRunningTask(t *testing.T) {
 	input, inputWriter := io.Pipe()
 	output, outputWriter := io.Pipe()
-	p := NewOutputProcessor(OutputClean, nil, nil)
+	p := NewOutputProcessor(OutputClean, nil)
 	go p.ProcessStream(input, outputWriter)
 
 	io.WriteString(inputWriter, "TASK [slow] ***\n")
@@ -171,7 +171,7 @@ func TestProcessStreamVerboseAndLogKeepAllLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	p := NewOutputProcessor(OutputVerbose, log, nil)
+	p := NewOutputProcessor(OutputVerbose, log)
 	input := "TASK [a] ***\nok: [h] => " + strings.Repeat("x", 70000) + "\nlast"
 	var out bytes.Buffer
 	if err := p.ProcessStream(strings.NewReader(input), &out); err != nil {
@@ -188,7 +188,7 @@ func TestProcessStreamVerboseAndLogKeepAllLines(t *testing.T) {
 
 func TestProcessStreamReturnsReadErrorAndLastResult(t *testing.T) {
 	boom := errors.New("boom")
-	p := NewOutputProcessor(OutputClean, nil, nil)
+	p := NewOutputProcessor(OutputClean, nil)
 	input := io.MultiReader(strings.NewReader("TASK [a] ***\nfatal: [h]: FAILED! => {}\n"), iotest.ErrReader(boom))
 	if err := p.ProcessStream(input, io.Discard); !errors.Is(err, boom) {
 		t.Errorf("err = %v, want %v", err, boom)
@@ -199,7 +199,7 @@ func TestProcessStreamReturnsReadErrorAndLastResult(t *testing.T) {
 }
 
 func TestRunCommandProcessesBothStreamsAndReturnsExitCode(t *testing.T) {
-	p := NewOutputProcessor(OutputClean, nil, nil)
+	p := NewOutputProcessor(OutputClean, nil)
 	script := `i=0; while [ $i -lt 500 ]; do echo "TASK [a] ***"; echo "[WARNING]: w" >&2; echo "ok: [h]"; i=$((i+1)); done
 echo "TASK [b] ***" >&2; echo 'fatal: [h]: FAILED! => {}' >&2; exit 2`
 	readErr, runErr := p.runCommand(exec.Command("sh", "-c", script), io.Discard)
@@ -267,7 +267,7 @@ func TestRunCommandKeepsLastFailureWhenTerminalIsSlow(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := NewOutputProcessor(OutputClean, nil, nil)
+			p := NewOutputProcessor(OutputClean, nil)
 			out, logged, readErr, runErr := runWithShortDrain(t, p, script+tt.end, time.Second)
 
 			var exitErr *exec.ExitError
@@ -294,7 +294,7 @@ func TestRunCommandStopsAndWarnsWhenDescendantKeepsOutput(t *testing.T) {
 		"never pauses": "yes",
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := NewOutputProcessor(OutputClean, nil, nil)
+			p := NewOutputProcessor(OutputClean, nil)
 			script := `echo "TASK [a] ***"; echo "ok: [h]"; ` + descendant + ` &`
 			out, logged, readErr, runErr := runWithShortDrain(t, p, script, 0)
 
