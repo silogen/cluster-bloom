@@ -171,9 +171,9 @@ def test_user_values_merge_recursively_into_bloom_default(
 
 
 def test_string_valued_input_is_accepted(fake_rke2_manifests, ansible_runner_factory):
-    """Environment overrides send raw YAML text.
+    """A block scalar in bloom.yaml arrives as raw YAML text.
 
-    They cannot express a nested map natively, so the task has to parse it.
+    The task has to parse it.
     """
     assert (
         run_cilium_config(

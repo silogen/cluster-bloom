@@ -19,7 +19,7 @@ ADDITIONAL_TLS_SAN_URLS:
 ## Key Features
 
 - **Array Format**: Clean YAML array syntax (no more comma-separated strings)
-- **Validation**: Bloom rejects wildcard domains when it reads `bloom.yaml`
+- **Validation**: Rejects wildcard domains and other invalid names
 - **Automatic Base Domain**: System automatically includes `k8s.<DOMAIN>`
 - **RKE2 Integration**: Domains are added to RKE2's certificate configuration
 - **Wildcard Protection**: Blocks `*.domain.com` patterns that break RKE2
@@ -65,8 +65,9 @@ ADDITIONAL_TLS_SAN_URLS:
 - `invalid` (no top-level domain)
 - `example.c` (TLD too short)
 
-Bloom stops with an error message before it changes the node if a domain is
-invalid.
+If validation finds an invalid domain, Bloom stops with an error message before
+it changes the node. Bloom does not validate the configuration when `--tags`
+contains `deploy_clusterforge` or `update_cert`, or for `bloom run`.
 
 ## Generated Certificate
 

@@ -320,7 +320,7 @@ verification behavior.
 - **Auto-generated**: Always includes `k8s.{DOMAIN}` - do not duplicate
 - **Validation**: 
   - Each entry must be a valid domain name format
-  - Wildcard domains (*.example.com) are rejected when bloom reads `bloom.yaml`
+  - Wildcard domains (*.example.com) are rejected by validation
 - **Migration**: Legacy comma-separated string format still supported
 - **Documentation**: See [TLS SAN Configuration](tls-san-configuration.md) for detailed guide
 

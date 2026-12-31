@@ -273,7 +273,7 @@ ADDITIONAL_TLS_SAN_URLS:
 - Cluster-Bloom automatically generates `k8s.{DOMAIN}` as a default TLS-SAN
 - Do not duplicate the auto-generated SAN in `ADDITIONAL_TLS_SAN_URLS`
 - Valid domain names only (no wildcards)
-- Bloom validates the entries when it reads `bloom.yaml`
+- Validation rejects invalid names
 
 For detailed examples, testing instructions, and common use cases, see [docs/tls-san-configuration.md](docs/tls-san-configuration.md).
 
