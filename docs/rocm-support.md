@@ -40,6 +40,10 @@ For each GPU node, Bloom:
 7. Installs and verifies the standalone AMD-SMI package matched to the driver,
    unless `GPU_INSTALL_HOST_TOOLS` is `false`.
 
+Bloom does not create, change or delete `/etc/apt/sources.list.d/rocm.list`. It
+keeps an `amdgpu.list` that you wrote or changed. See
+[Fresh-node install details](gpu-driver-support.md#fresh-node-install-details).
+
 Set `GPU_DRIVER_SKIP_INSTALL: true` to leave the host GPU stack untouched,
 including compatibility validation and standalone AMD-SMI installation.
 

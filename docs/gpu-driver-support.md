@@ -98,15 +98,26 @@ When policy state is `none`, Bloom additionally:
    kernel for the host's flavor, writes `/var/lib/bloom/reboot-required.json`,
    and ends the play. Rerun Bloom after reboot so DKMS can build against
    headers the mirror still serves.
-2. **ROCm repository cleanup** — Removes `/etc/apt/sources.list.d/rocm.list`
-   before the driver-only install so `amdgpu-install` does not enable a host
-   ROCm runtime repository.
+2. **Package sources** — The `amdgpu-install` package contains two source files
+   in `/etc/apt/sources.list.d/`. Bloom installs `amdgpu.list`, which supplies
+   the driver. It never writes `rocm.list`, so the host does not get a ROCm
+   runtime repository, and an existing `rocm.list` does not change. If you wrote
+   or changed `amdgpu.list`, Bloom keeps your file. If your file selects another
+   driver release, Bloom stops before it installs the driver. Correct the file,
+   or delete it so that Bloom installs its own file, then run Bloom again.
 3. **Running-kernel apt pin (OCI images)** — Writes a temporary preference file
    at `/etc/apt/preferences.d/00_bloom_amdgpu_kernel` so `amdgpu-install`'s
    internal apt calls can install `linux-headers` and, when present,
    `linux-modules-extra` for the running kernel on images that otherwise pin
    kernel packages to a lower priority. Bloom removes the file when the install
    finishes.
+
+Each step that uses apt waits up to 5 minutes when another process holds an apt
+lock, then stops with an error. See
+[Apt lock and package sources](installation-guide.md#apt-lock-and-package-sources).
+
+The log of the last driver installation is
+`/var/lib/bloom/driver-install/install.log`. Only root can read it.
 
 ## Standalone AMD-SMI
 
@@ -128,10 +139,15 @@ package matched to the effective driver:
 - Driver `31.60.0`: install `amdrocm-amdsmi10.1` from the same Core SDK
   repository.
 
-Bloom writes a dedicated `bloom-amd-smi.list` apt source, installs only AMD-SMI
-and the package's minimal system dependencies, and exposes the resolved binary
-as `/usr/local/bin/amd-smi`. It verifies both `amd-smi version` and
-`amd-smi list`.
+If apt already reads a source for this repository, such as the `rocm.list` of
+the operator, Bloom uses that source and does not change it. If not, Bloom
+writes a dedicated `bloom-amd-smi.list` apt source. If you add your own source
+for the same repository later, delete `bloom-amd-smi.list`, because apt does not
+accept two sources that name different keys for one repository.
+
+Bloom installs only AMD-SMI and the package's minimal system dependencies, and
+exposes the resolved binary as `/usr/local/bin/amd-smi`. It verifies both
+`amd-smi version` and `amd-smi list`.
 
 Set the following for a strict kernel-driver-only host:
 

@@ -1,0 +1,34 @@
+---
+# Purpose: Wait up to 5 minutes until no other process holds an apt lock
+# Dependencies: none
+# Usage: Included before the first apt work of the packages and gpu tags
+#
+# Another process can take a lock after this check, and lslocks can miss one.
+# Each apt task therefore also retries for 5 minutes on "Could not get lock".
+# DPkg::Lock::Timeout does not cover the locks of the package lists and of the
+# download directory, so the tasks do not use it.
+
+- name: Wait for a free apt lock
+  when: not ansible_check_mode
+  block:
+    - name: Wait until no other process holds an apt lock
+      shell: |
+        locks=$(lslocks --noheadings --notruncate --output PATH,COMMAND,PID) || exit 1
+        echo "$locks" | grep -E '^/var/(lib/dpkg/lock|lib/apt/lists/lock|cache/apt/archives/lock)' || true
+      register: apt_locks
+      until: apt_locks.rc != 0 or apt_locks.stdout == ''
+      retries: 60
+      delay: 5
+      changed_when: false
+  rescue:
+    - name: Stop because lslocks failed
+      fail:
+        msg: "Bloom cannot check the apt locks: {{ apt_locks.stderr }}"
+      when: apt_locks.rc != 0
+
+    - name: Stop because another process holds an apt lock
+      fail:
+        msg: |
+          Another process still holds an apt lock after 5 minutes (lock file, command, PID):
+          {{ apt_locks.stdout }}
+          Bloom did not stop this process. Wait until it ends, or correct it if it hangs, then run bloom again. Do not delete the lock file.

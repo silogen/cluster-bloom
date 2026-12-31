@@ -391,7 +391,7 @@ sudo ./bloom run bloom-playbook/cluster-bloom.yaml --verbose
 Cluster-Bloom performs the following steps during installation:
 
 1. Checks for supported Ubuntu version
-2. Installs required packages (jq, nfs-common, open-iscsi)
+2. Installs required packages (jq, nfs-common, open-iscsi). Waits up to 5 minutes for the apt lock and keeps the existing package sources
 3. Configures firewall and networking
 4. Validates or installs the AMD DKMS driver for GPU nodes
 5. Prepares and installs RKE2

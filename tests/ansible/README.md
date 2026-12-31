@@ -18,6 +18,7 @@ Tests use **mock Ansible modules** to simulate infrastructure operations that ca
 - `systemd` - Service restarts (no systemd in container)
 - `command` - kubectl commands (no Kubernetes cluster)
 - `shell` - kubectl commands (mocked), sed/grep (real)
+- `apt` - Package installation (no python3-apt in container)
 
 **Real modules**:
 - `blockinfile` - File manipulation we're testing
@@ -57,12 +58,12 @@ Dependencies:
 
 ## Running Tests
 
-### Run Tests in Docker (Recommended)
-
-Tests run in Docker containers for isolation and to safely use `/etc/rancher/rke2` paths:
+Run the tests only in the Docker container. They write to `/etc/rancher/rke2` and
+`/etc/apt` and install a test package, so do not run `pytest` directly on a host.
+The fixtures that change these paths stop the test outside a container.
 
 ```bash
-cd /home/pwistbac/dev/cluster-bloom/tests/ansible
+cd tests/ansible
 ./run_tests_docker.sh
 ```
 
@@ -72,37 +73,28 @@ Run specific tests:
 ./run_tests_docker.sh pytest unit/test_rke2_config.py -v
 ```
 
-### Run Tests Locally (Advanced)
-
-**Warning**: Tests modify `/etc/rancher/rke2/` - only run on test systems!
-
-```bash
-cd tests/ansible
-pytest unit/ -v
-```
-
 ### Run Specific Test File
 
 ```bash
-pytest unit/test_rke2_config.py -v
+./run_tests_docker.sh pytest unit/test_rke2_config.py -v
 ```
 
 ### Run Specific Test
 
 ```bash
-pytest unit/test_rke2_config.py::test_blockinfile_preserves_additional_sans -v
+./run_tests_docker.sh pytest unit/test_rke2_config.py::test_blockinfile_preserves_additional_sans -v
 ```
 
 ### Run with Detailed Output
 
 ```bash
-pytest unit/ -vv --tb=long
+./run_tests_docker.sh pytest unit/ -vv --tb=long
 ```
 
 ### Run with Coverage
 
 ```bash
-pytest unit/ --cov=../../pkg/ansible/runtime/playbooks --cov-report=html
+./run_tests_docker.sh pytest unit/ --cov=../../pkg/ansible/runtime/playbooks --cov-report=html
 ```
 
 Coverage report will be in `htmlcov/index.html`

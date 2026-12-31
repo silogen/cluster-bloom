@@ -53,6 +53,10 @@
     - gpu_driver_needs_install | bool
     - ubuntu_codename.stdout | trim not in gpu_driver_codenames
 
+- name: Wait for other package operations to finish
+  include_tasks: wait_apt_locks.yaml
+  when: gpu_driver_needs_install | bool
+
 - name: Check for stale/unavailable kernel headers and upgrade+reboot if needed
   include_tasks: gpu_kernel_headers_check.yaml
   when: gpu_driver_needs_install | bool
@@ -82,6 +86,11 @@
   apt:
     name: "{{ gpu_driver_kernel_packages + ['python3-setuptools', 'python3-wheel'] }}"
     state: present
+    lock_timeout: 0
+  register: apt_result
+  until: apt_result is succeeded or 'Could not get lock' not in apt_result | string
+  retries: 30
+  delay: 10
   when: gpu_driver_needs_install | bool
   environment:
     DEBIAN_FRONTEND: noninteractive
@@ -94,10 +103,21 @@
     gpu_driver_deb_package: "amdgpu-install_{{ gpu_driver_target.InstallerVersion }}.{{ gpu_driver_target.InstallerBuild }}_all.deb"
   when: gpu_driver_needs_install | bool
 
+# Root installs the package and reads the exit code from this directory, so no
+# other user may write to it. The log of the last installation stays there.
+- name: Create a private directory for the driver installation
+  file:
+    path: /var/lib/bloom/driver-install
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: gpu_driver_needs_install | bool
+
 - name: Download production amdgpu-install package
   get_url:
     url: "{{ gpu_driver_base_url }}/{{ ubuntu_codename.stdout | trim }}/{{ gpu_driver_deb_package }}"
-    dest: "/tmp/{{ gpu_driver_deb_package }}"
+    dest: "/var/lib/bloom/driver-install/{{ gpu_driver_deb_package }}"
     mode: "0644"
     timeout: 60
   register: gpu_driver_install_download
@@ -106,57 +126,45 @@
   delay: 10
   when: gpu_driver_needs_install | bool
 
-- name: Read expected amdgpu-install package version
-  shell: "dpkg-deb -f /tmp/{{ gpu_driver_deb_package }} Version"
-  register: gpu_driver_installer_expected_version
-  changed_when: false
-  when: gpu_driver_needs_install | bool
-
-- name: Read installed amdgpu-install package version
-  shell: "dpkg-query -W -f='${Version}' amdgpu-install 2>/dev/null || true"
-  register: gpu_driver_installer_installed_version
-  changed_when: false
-  when: gpu_driver_needs_install | bool
-
-- name: Read installed amdgpu-install package state
-  shell: "dpkg-query -W -f='${Status}' amdgpu-install 2>/dev/null | awk '{ print $3 }' || true"
-  register: gpu_driver_installer_installed_state
-  changed_when: false
-  when: gpu_driver_needs_install | bool
-
+# --force-confold keeps an amdgpu.list that the operator wrote or changed. dpkg
+# still replaces an unchanged file of an older amdgpu-install package. This
+# driver-only installation does not need rocm.list, so dpkg never writes it.
+# --reinstall with --force-confmiss restores an amdgpu.list that was deleted.
 - name: Install production amdgpu-install repository package
   command:
     argv:
       - apt-get
       - -o
-      - "Dpkg::Options::=--force-confnew"
+      - "Dpkg::Options::=--force-confold"
       - -o
       - "Dpkg::Options::=--force-confmiss"
+      - -o
+      - "Dpkg::Options::=--path-exclude=/etc/apt/sources.list.d/rocm.list"
       - install
       - --yes
       - --allow-downgrades
-      - "/tmp/{{ gpu_driver_deb_package }}"
-  when:
-    - gpu_driver_needs_install | bool
-    - >-
-      (gpu_driver_installer_installed_version.stdout | trim) !=
-      (gpu_driver_installer_expected_version.stdout | trim) or
-      (gpu_driver_installer_installed_state.stdout | trim) != 'installed'
+      - --reinstall
+      - "/var/lib/bloom/driver-install/{{ gpu_driver_deb_package }}"
+  when: gpu_driver_needs_install | bool
+  register: apt_result
+  until: apt_result is succeeded or 'Could not get lock' not in apt_result | string
+  retries: 30
+  delay: 10
   changed_when: true
   environment:
+    LC_ALL: C
     DEBIAN_FRONTEND: noninteractive
     NEEDRESTART_MODE: l
     NEEDRESTART_SUSPEND: "1"
 
-- name: Remove ROCm repositories from driver-only installation
-  file:
-    path: /etc/apt/sources.list.d/rocm.list
-    state: absent
-  when: gpu_driver_needs_install | bool
-
 - name: Refresh production driver repository metadata
   apt:
     update_cache: true
+    lock_timeout: 0
+  register: apt_result
+  until: apt_result is succeeded or 'Could not get lock' not in apt_result | string
+  retries: 30
+  delay: 10
   when: gpu_driver_needs_install | bool
   environment:
     DEBIAN_FRONTEND: noninteractive
@@ -174,6 +182,9 @@
       {{ gpu_driver_target.DriverRelease }} / DKMS {{ gpu_driver_target.DKMSModuleVersion }}.
       Candidate: {{ gpu_driver_candidate_version_fresh.stdout | default('none') | trim }}
       Expected package code: {{ gpu_driver_target.DKMSPackageCode }}
+      Bloom keeps an existing /etc/apt/sources.list.d/amdgpu.list. If this file
+      selects another driver release, correct it, or delete it so that Bloom
+      installs its own file. Then run bloom again.
       Inspect `apt-cache policy amdgpu-dkms` and the files under
       /etc/apt/sources.list.d/ before retrying.
   when:
@@ -199,19 +210,30 @@
           Pin: version *
           Pin-Priority: 1001
 
+    # amdgpu-install calls apt-get update and apt-get install. Both take the
+    # locks before they change a package, so a new attempt is safe.
     - name: Launch production amdgpu DKMS install in the background
       shell:
         executable: /bin/bash
         cmd: |
           set -e
-          rm -f /tmp/bloom_driver_install.rc /tmp/bloom_driver_install.done
+          cd /var/lib/bloom/driver-install
+          rm -f install.rc install.done
           nohup setsid bash -c '
-            amdgpu-install --usecase=dkms --yes --allow-downgrades > /tmp/bloom_driver_install.log 2>&1
-            echo $? > /tmp/bloom_driver_install.rc
-            touch /tmp/bloom_driver_install.done
-          ' </dev/null >/tmp/bloom_driver_install.launch.log 2>&1 &
+            while true; do
+              amdgpu-install --usecase=dkms --yes --allow-downgrades > install.log 2>&1
+              rc=$?
+              if [ $rc -eq 0 ] || [ $SECONDS -ge 300 ] || ! grep -q "Could not get lock" install.log; then
+                break
+              fi
+              sleep 10
+            done
+            echo $rc > install.rc
+            touch install.done
+          ' </dev/null >launch.log 2>&1 &
       changed_when: true
       environment:
+        LC_ALL: C
         DEBIAN_FRONTEND: noninteractive
         NEEDRESTART_MODE: l
         NEEDRESTART_SUSPEND: "1"
@@ -220,8 +242,8 @@
       shell:
         executable: /bin/bash
         cmd: |
-          if [ -f /tmp/bloom_driver_install.done ]; then
-            cat /tmp/bloom_driver_install.rc
+          if [ -f /var/lib/bloom/driver-install/install.done ]; then
+            cat /var/lib/bloom/driver-install/install.rc
           else
             echo RUNNING
           fi
@@ -242,7 +264,7 @@
     msg: |
       amdgpu driver install failed with exit code
       {{ gpu_driver_install_poll.stdout | default('unknown') }}.
-      Full output is in /tmp/bloom_driver_install.log on the node.
+      Full output is in /var/lib/bloom/driver-install/install.log on the node.
   when:
     - gpu_driver_needs_install | bool
     - gpu_driver_install_poll.stdout | default('1') != '0'
