@@ -24,6 +24,25 @@ const (
 	TaskStatusIgnored     TaskStatus = "ignored"
 )
 
+// severity orders the results of one task from best to worst. A loop task
+// reports its worst result.
+func (s TaskStatus) severity() int {
+	switch s {
+	case TaskStatusSkipped:
+		return 0
+	case TaskStatusOK:
+		return 1
+	case TaskStatusChanged:
+		return 2
+	case TaskStatusIgnored:
+		return 3
+	case TaskStatusFailed:
+		return 4
+	default: // TaskStatusUnreachable
+		return 5
+	}
+}
+
 // Record increments the counter for the given status
 func (s *PlaybookStats) Record(status TaskStatus) {
 	switch status {

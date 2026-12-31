@@ -59,6 +59,11 @@ Execution path for `bloom cli bloom.yaml`:
    `ansible-playbook` against `localhost`.
 4. `output.go` reformats the Ansible output into the terse emoji mode and
    writes `bloom.log`, which it rotates to `bloom-<timestamp>.log` on each run.
+   One reader processes stdout and stderr together. It prints the result of a
+   task when the next task or the end of the output arrives, because a loop
+   prints one result per item and the worst one counts. When Ansible exits, the
+   reader first collects the output that is still in the pipe. If another
+   process keeps the pipe open, bloom stops after five seconds with a warning.
 
 Bloom needs no Docker. `container.go` pulls the runtime image
 (`willhallonline/ansible:2.19.14-alpine-3.24`) with `crane`, untars it into a

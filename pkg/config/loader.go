@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -24,6 +25,9 @@ func LoadConfig(filepath string) (Config, error) {
 	var raw map[string]any
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parse config file: %w", err)
+	}
+	if raw == nil {
+		return nil, errors.New("configuration file is empty")
 	}
 	config := Config(raw)
 

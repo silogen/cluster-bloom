@@ -2,9 +2,12 @@ package runtime
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -26,115 +29,164 @@ type OutputProcessor struct {
 	stats        *PlaybookStats
 	currentTask  string
 	startTime    time.Time
-	taskSeen     bool
+	result       *TaskInfo // Worst result of the current task so far
 	suppressNext bool
 	pendingTask  bool
-	config       map[string]string // Configuration values (e.g., CLUSTERFORGE_RELEASE, DOMAIN)
-	joinInfo     string            // Captured join information from Display join information task
+	joinInfo     string // Captured join information from Display join information task
 }
 
 // NewOutputProcessor creates a new output processor
-func NewOutputProcessor(mode OutputMode, logFile *os.File, config map[string]string) *OutputProcessor {
+func NewOutputProcessor(mode OutputMode, logFile *os.File) *OutputProcessor {
 	return &OutputProcessor{
 		mode:      mode,
 		logFile:   logFile,
 		stats:     &PlaybookStats{},
-		config:    config,
 		startTime: time.Now(),
 	}
 }
 
-// ProcessStream reads from input and writes processed output to stdout
-func (p *OutputProcessor) ProcessStream(input io.Reader, output io.Writer) error {
-	scanner := bufio.NewScanner(input)
+// outputDrainTimeout limits the wait for a descendant process that keeps the
+// output open after the command itself exits.
+var outputDrainTimeout = 5 * time.Second
 
-	for scanner.Scan() {
-		line := scanner.Text()
+// maxLateOutput stops a descendant that writes without end. It is larger than
+// the pipe (64 KiB by default), so it always includes the output of the command.
+const maxLateOutput = 1 << 20
 
-		// Always write to log file
-		if p.logFile != nil {
-			p.logFile.WriteString(line + "\n")
-		}
+const outputOpenWarning = "Warning: a process that Ansible started keeps the output open. Its later output is not in bloom.log."
 
-		// Process and write to output based on mode
-		processedLine := p.processLine(line)
-		if processedLine != "" {
-			if p.pendingTask && !strings.HasPrefix(processedLine, "⏳") {
-				// Erase the ⏳ pending line before printing the result
-				fmt.Fprint(output, "\033[2K\r")
-				p.pendingTask = false
-			}
-			if strings.HasPrefix(processedLine, "⏳") {
-				// Print without newline so it can be overwritten
-				fmt.Fprint(output, processedLine)
-				p.pendingTask = true
-			} else {
-				fmt.Fprintln(output, processedLine)
-			}
-		}
-	}
-
-	return scanner.Err()
+// commandOutput reads the output pipe of a command. After the read deadline
+// expires, it first collects the data in the pipe into memory, so that a slow
+// terminal cannot use up the time to read it.
+type commandOutput struct {
+	pipe    *os.File
+	late    bytes.Buffer
+	lateErr error // Result of the collection, nil before it
 }
 
-// processLine processes a single line of Ansible output
-func (p *OutputProcessor) processLine(line string) string {
-	// Verbose mode: passthrough everything
-	if p.mode == OutputVerbose {
-		return line
+func (o *commandOutput) Read(b []byte) (int, error) {
+	if o.lateErr == nil {
+		n, err := o.pipe.Read(b)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return n, err
+		}
+		o.pipe.SetReadDeadline(time.Now().Add(outputDrainTimeout))
+		_, o.lateErr = io.CopyN(&o.late, o.pipe, maxLateOutput)
+		if o.lateErr == nil {
+			o.lateErr = os.ErrDeadlineExceeded
+		}
+	}
+	n, err := o.late.Read(b)
+	if err == io.EOF {
+		err = o.lateErr
+	}
+	return n, err
+}
+
+// runCommand runs cmd and processes its stdout and stderr as one stream, so
+// that the lines keep their order and only one goroutine uses the processor.
+func (p *OutputProcessor) runCommand(cmd *exec.Cmd, output io.Writer) (readErr, runErr error) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("create output pipe: %w", err)
+	}
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+
+	err = cmd.Start()
+	writer.Close() // The reader gets EOF only when no process has this end open
+	if err != nil {
+		reader.Close()
+		return nil, err
 	}
 
-	// Clean mode: parse and format
+	done := make(chan error, 1)
+	go func() {
+		err := p.ProcessStream(&commandOutput{pipe: reader}, output)
+		reader.Close() // If the reader stops early, cmd must not block on a full pipe
+		done <- err
+	}()
+
+	runErr = cmd.Wait()
+	reader.SetReadDeadline(time.Now()) // Tells commandOutput that the command exited
+	readErr = <-done
+	if errors.Is(readErr, os.ErrDeadlineExceeded) {
+		fmt.Fprintln(output, outputOpenWarning)
+		if p.logFile != nil {
+			p.logFile.WriteString(outputOpenWarning + "\n")
+		}
+		readErr = nil
+	}
+	return readErr, runErr
+}
+
+// ProcessStream reads from input and writes processed output to output
+func (p *OutputProcessor) ProcessStream(input io.Reader, output io.Writer) error {
+	reader := bufio.NewReader(input)
+
+	for {
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			p.processLine(strings.TrimRight(line, "\r\n"), output)
+		}
+		if err != nil {
+			p.finishTask(output)
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+// processLine logs a single line of Ansible output and displays it
+func (p *OutputProcessor) processLine(line string, output io.Writer) {
+	// Always write to log file
+	if p.logFile != nil {
+		p.logFile.WriteString(line + "\n")
+	}
+
 	if p.mode == OutputClean {
-		return p.processCleanMode(line)
+		p.processCleanMode(line, output)
+	} else if line != "" {
+		// Verbose and JSON mode: passthrough everything
+		fmt.Fprintln(output, line)
 	}
-
-	// JSON mode: return raw line (would need more sophisticated handling)
-	return line
 }
 
 // processCleanMode handles clean output formatting
-func (p *OutputProcessor) processCleanMode(line string) string {
+func (p *OutputProcessor) processCleanMode(line string, output io.Writer) {
 	// Check for task header
 	if taskName, ok := ParseTaskHeader(line); ok {
+		p.finishTask(output)
 		p.currentTask = taskName
-		p.taskSeen = false
 
-		return "⏳ " + taskName
+		// Print without newline so the result can overwrite it
+		fmt.Fprint(output, "⏳ "+taskName)
+		p.pendingTask = true
+		return
 	}
 
-	// Check for task result
-	if taskInfo, ok := ParseTaskResult(line); ok {
-		if !p.taskSeen && p.currentTask != "" {
-			p.taskSeen = true
+	// "PLAY [name]" or "PLAY RECAP"
+	if strings.HasPrefix(line, "PLAY ") {
+		p.finishTask(output)
+		return
+	}
 
-			// Check if error should be ignored
-			if taskInfo.Status == TaskStatusFailed && IsIgnoredError(line) {
-				taskInfo.Status = TaskStatusIgnored
-			}
-
-			// Record stats
-			p.stats.Record(taskInfo.Status)
-
-			// Format and return task result
-			emoji := p.getEmoji(taskInfo.Status)
-			output := fmt.Sprintf("%s %s", emoji, p.currentTask)
-
-			// Add message if available and not too verbose. Flatten to a single
-			// line (collapsing newlines/whitespace) so multi-line fail messages
-			// don't dump blank lines and box-art on screen; the full text is
-			// still written verbatim to bloom.log. Skip entirely when the task
-			// name already directs the user to the log (e.g. "... see 'tail
-			// bloom.log' for full details"), so the summary isn't duplicated.
-			selfDescribing := strings.Contains(strings.ToLower(p.currentTask), "for full details")
-			if !selfDescribing && taskInfo.Message != "" && !strings.Contains(taskInfo.Message, "{") {
-				if msg := flattenMessage(taskInfo.Message); msg != "" {
-					output += fmt.Sprintf(" (%s)", msg)
-				}
-			}
-
-			return output
+	// Ansible prints this line after the failure that it ignores
+	if line == "...ignoring" {
+		if p.result != nil && (p.result.Status == TaskStatusFailed || p.result.Status == TaskStatusUnreachable) {
+			p.result.Status = TaskStatusIgnored
 		}
+		return
+	}
+
+	// Check for task result. A loop prints one result for each item.
+	if taskInfo, ok := ParseTaskResult(line); ok {
+		if p.result == nil || taskInfo.Status.severity() > p.result.Status.severity() {
+			p.result = taskInfo
+		}
+		return
 	}
 
 	// Capture join information from "Display join information" task
@@ -147,16 +199,39 @@ func (p *OutputProcessor) processCleanMode(line string) string {
 			p.joinInfo = p.extractJoinInfoMessage(trimmedLine)
 		}
 	}
+}
 
-	// Suppress most other output in clean mode
-	// Only show critical errors or important messages
-	if strings.Contains(line, "ERROR") ||
-		strings.Contains(line, "PLAY RECAP") ||
-		strings.Contains(line, "PLAY [") {
-		return "" // Suppress even these for cleaner output
+// finishTask counts and prints the result of the current task, if it has one
+func (p *OutputProcessor) finishTask(output io.Writer) {
+	if p.pendingTask {
+		// Erase the ⏳ pending line
+		fmt.Fprint(output, "\033[2K\r")
+		p.pendingTask = false
+	}
+	if p.result == nil || p.currentTask == "" {
+		return
+	}
+	result := p.result
+	p.result = nil
+
+	p.stats.Record(result.Status)
+
+	line := fmt.Sprintf("%s %s", p.getEmoji(result.Status), p.currentTask)
+
+	// Add message if available and not too verbose. Flatten to a single
+	// line (collapsing newlines/whitespace) so multi-line fail messages
+	// don't dump blank lines and box-art on screen; the full text is
+	// still written verbatim to bloom.log. Skip entirely when the task
+	// name already directs the user to the log (e.g. "... see 'tail
+	// bloom.log' for full details"), so the summary isn't duplicated.
+	selfDescribing := strings.Contains(strings.ToLower(p.currentTask), "for full details")
+	if !selfDescribing && result.Message != "" && !strings.Contains(result.Message, "{") {
+		if msg := flattenMessage(result.Message); msg != "" {
+			line += fmt.Sprintf(" (%s)", msg)
+		}
 	}
 
-	return ""
+	fmt.Fprintln(output, line)
 }
 
 var whitespaceRunRegex = regexp.MustCompile(`\s+`)
