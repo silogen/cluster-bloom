@@ -14,8 +14,8 @@ type TaskInfo struct {
 }
 
 var (
-	// Match "TASK [task name] ****"
-	taskHeaderRegex = regexp.MustCompile(`^TASK \[(.*?)\]`)
+	// Match "TASK [task name] ****" and "RUNNING HANDLER [handler name] ****"
+	taskHeaderRegex = regexp.MustCompile(`^(?:TASK|RUNNING HANDLER) \[(.*?)\]`)
 
 	// Match result lines like "ok: [127.0.0.1]", "changed: [host]", etc.
 	resultRegex = regexp.MustCompile(`^(ok|changed|failed|skipping|unreachable|ignoring):\s*\[(.*?)\](.*)`)
@@ -60,10 +60,14 @@ func ParseTaskResult(line string) (*TaskInfo, bool) {
 	matches = fatalRegex.FindStringSubmatch(line)
 	if len(matches) > 1 {
 		message := strings.TrimSpace(matches[2])
+		status := TaskStatusFailed
+		if strings.HasPrefix(message, "UNREACHABLE!") {
+			status = TaskStatusUnreachable
+		}
 		message = extractBriefMessage(message)
 
 		return &TaskInfo{
-			Status:  TaskStatusFailed,
+			Status:  status,
 			Message: message,
 		}, true
 	}
@@ -135,10 +139,4 @@ func extractBriefMessage(fullMsg string) string {
 	}
 
 	return fullMsg
-}
-
-// IsIgnoredError checks if a task failure should be treated as ignored
-func IsIgnoredError(line string) bool {
-	return strings.Contains(line, "...ignoring") ||
-		strings.Contains(line, "ignore_errors=True")
 }

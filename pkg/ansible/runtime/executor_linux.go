@@ -253,42 +253,24 @@ func RunChild() {
 		"ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3",
 	}
 
-	// Use pipes to capture and process output
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create stdout pipe: %v\n", err)
-		os.Exit(1)
+	readErr, runErr := processor.runCommand(cmd, os.Stdout)
+
+	// Print summary (if clean mode)
+	processor.PrintSummary()
+
+	if readErr != nil {
+		fmt.Fprintf(os.Stderr, "Failed to read Ansible output: %v\n", readErr)
 	}
-
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create stderr pipe: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Start the command
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to start cluster deployment: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Process output streams
-	go processor.ProcessStream(stdoutPipe, os.Stdout)
-	go processor.ProcessStream(stderrPipe, os.Stderr)
-
-	// Wait for command to complete
-	if err := cmd.Wait(); err != nil {
-		// Print summary before exiting (if clean mode)
-		processor.PrintSummary()
-
-		if exitErr, ok := err.(*exec.ExitError); ok {
+	if runErr != nil {
+		if exitErr, ok := runErr.(*exec.ExitError); ok {
 			os.Exit(exitErr.ExitCode())
 		}
+		fmt.Fprintf(os.Stderr, "Failed to run cluster deployment: %v\n", runErr)
 		os.Exit(1)
 	}
-
-	// Print summary on success (if clean mode)
-	processor.PrintSummary()
+	if readErr != nil {
+		os.Exit(1)
+	}
 }
 
 func pivotRoot(newRoot string) error {
