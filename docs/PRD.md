@@ -309,7 +309,7 @@ and verification procedures.
 2. **Monitoring Stack**: No built-in monitoring (Prometheus/Grafana) deployment
 3. **Certificate Management**: Limited certificate lifecycle management
 4. **Multi-Cloud Support**: Currently Ubuntu-only, no cloud provider integration
-5. **Rolling Updates**: No automated cluster upgrade mechanism
+5. **Rolling Updates**: No automated cluster upgrade mechanism. On medium and large clusters, Bloom stops the ClusterForge phase if `CLUSTERFORGE_RELEASE` differs from the installed release
 
 ### Incomplete Areas
 1. **Network Policies**: Basic networking without advanced policy management

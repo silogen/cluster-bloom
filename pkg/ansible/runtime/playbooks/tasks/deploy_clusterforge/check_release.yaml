@@ -1,0 +1,38 @@
+---
+# Purpose: Stop before a run that would change only a part of ClusterForge
+# Dependencies: clusterforge_version variable
+# Usage: Included by deploy_clusterforge/clusterforge_setup.yaml
+# Tags: [clusterforge, deploy_clusterforge]
+
+# bootstrap_gitea.yaml runs gitea-init-job only once, and only that job writes
+# the release to cluster-values. A run with another release would change the
+# root application, but the child applications would stay on the old release.
+- name: Check if ClusterForge is already installed
+  ansible.builtin.command: >-
+    kubectl get job gitea-init-job -n cf-gitea --ignore-not-found
+    -o jsonpath={.status.succeeded}
+  register: installed_job
+  changed_when: false
+
+- name: Compare the installed ClusterForge release
+  when: installed_job.stdout | default('0', true) | int > 0
+  block:
+    - name: Read cluster-values from Gitea
+      ansible.builtin.command: >-
+        kubectl get --raw
+        /api/v1/namespaces/cf-gitea/services/http:gitea-http:3000/proxy/api/v1/repos/cluster-org/cluster-values/raw/values.yaml
+      register: installed_values
+      until: installed_values.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Stop when the installed ClusterForge release is different
+      ansible.builtin.fail:
+        msg: >-
+          This cluster has ClusterForge {{ installed_release }}, but CLUSTERFORGE_RELEASE selects {{ clusterforge_version }}.
+          Bloom cannot change an installed release, so this phase made no changes.
+          To run it again, set CLUSTERFORGE_RELEASE: {{ installed_release }}
+      vars:
+        installed_release: "{{ (installed_values.stdout | from_yaml).clusterForge.targetRevision }}"
+      when: installed_release | string != clusterforge_version
