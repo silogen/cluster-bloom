@@ -277,6 +277,17 @@ def test_cache_update_waits_for_the_lists_lock(hold_lock, play, real_modules, ap
     assert result.rc == 0, result.stdout.read()
 
 
+def test_cache_update_fails_on_an_unreachable_source(play, real_modules, apt_source):
+    apt_source.write_text("deb http://127.0.0.1:1/x stable main\n")
+
+    result = play(named_tasks("packages.yaml", "Update apt cache with timeout"))
+
+    output = result.stdout.read()
+    assert result.rc != 0
+    assert "Failed to fetch http://127.0.0.1:1/x" in output
+    assert '"attempts": 3' in output
+
+
 @pytest.fixture
 def install_package(play, real_modules, no_sources, tmp_path):
     """Install a package that ships apt sources, as amdgpu-install does."""

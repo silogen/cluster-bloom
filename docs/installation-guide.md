@@ -541,10 +541,10 @@ process. Bloom does not stop the process and does not delete the lock file. Wait
 until the process ends, or correct it if it hangs, then run bloom again.
 
 Bloom does not disable or delete the package sources of the operator, and it does
-not accept repositories without a valid signature. If a source causes an error in
-`apt-get update`, bloom stops with that error. Correct or remove the source, then
-run bloom again. If apt reports that dpkg was interrupted, run
-`sudo dpkg --configure -a` first.
+not accept repositories without a valid signature. If `apt-get update` cannot
+download a source, bloom stops after 3 attempts, and `bloom.log` shows the error
+of apt. Correct or remove the source, then run bloom again. If apt reports that
+dpkg was interrupted, run `sudo dpkg --configure -a` first.
 
 ### DNS Resolution Issues
 

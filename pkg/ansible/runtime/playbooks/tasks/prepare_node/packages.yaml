@@ -147,9 +147,10 @@
     DEBIAN_FRONTEND: noninteractive
   ignore_errors: yes
 
-# Errors other than a busy lock stop the run after 3 attempts.
+# Without --error-on=any, apt-get update returns 0 when a source is unreachable.
+# A download error stops the run after 3 attempts.
 - name: Update apt cache with timeout
-  command: timeout 300 apt-get update
+  command: timeout 300 apt-get update --error-on=any
   environment:
     LC_ALL: C
   register: apt_update_result
