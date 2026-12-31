@@ -18,6 +18,7 @@ Tests use **mock Ansible modules** to simulate infrastructure operations that ca
 - `systemd` - Service restarts (no systemd in container)
 - `command` - kubectl commands (no Kubernetes cluster)
 - `shell` - kubectl commands (mocked), sed/grep (real)
+- `apt` - Package installation (no python3-apt in container)
 
 **Real modules**:
 - `blockinfile` - File manipulation we're testing

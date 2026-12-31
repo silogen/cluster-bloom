@@ -1,0 +1,285 @@
+"""Bloom waits for apt and leaves the apt sources of the operator alone."""
+import fcntl
+import multiprocessing
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+from ansible_runner import run
+
+PLAYBOOKS = Path(__file__).resolve().parents[3] / "pkg/ansible/runtime/playbooks"
+PREPARE_NODE = PLAYBOOKS / "tasks/prepare_node"
+SOURCES = Path("/etc/apt/sources.list.d")
+
+DPKG_LOCK = "/var/lib/dpkg/lock-frontend"
+LISTS_LOCK = "/var/lib/apt/lists/lock"
+APT_LOCKS = [
+    DPKG_LOCK,
+    "/var/lib/dpkg/lock",
+    LISTS_LOCK,
+    "/var/cache/apt/archives/lock",
+]
+
+ROCM_LIST = SOURCES / "rocm.list"
+OPERATOR_SOURCE = "# source of the operator\n"
+
+
+def tasks_in(tasks):
+    """Every task in a task list, with the tasks inside blocks."""
+    for task in tasks or []:
+        yield task
+        for section in ("block", "rescue", "always"):
+            yield from tasks_in(task.get(section))
+
+
+def named_tasks(filename, *names):
+    tasks = yaml.safe_load((PREPARE_NODE / filename).read_text())
+    found = [t for t in tasks if t["name"] in names]
+    assert [t["name"] for t in found] == list(names)
+    return found
+
+
+def _hold(path, seconds, ready):
+    with open(path, "a") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX)
+        ready.set()
+        time.sleep(seconds)
+
+
+@pytest.fixture
+def hold_lock():
+    """Hold an apt lock in another process, the way apt and dpkg do."""
+    holders = []
+
+    def _start(path, seconds):
+        ready = multiprocessing.Event()
+        holder = multiprocessing.Process(target=_hold, args=(path, seconds, ready))
+        holder.start()
+        holders.append(holder)
+        assert ready.wait(5)
+        return holder
+
+    yield _start
+
+    for holder in holders:
+        holder.kill()
+        holder.join()
+
+
+@pytest.fixture
+def play(tmp_path):
+    """Run tasks next to a copy of prepare_node that waits for 3 seconds."""
+    tasks_dir = tmp_path / "prepare_node"
+    shutil.copytree(PREPARE_NODE, tasks_dir)
+    wait = tasks_dir / "wait_apt_locks.yaml"
+    text = wait.read_text()
+    assert "retries: 60\n" in text and "delay: 5\n" in text
+    wait.write_text(
+        text.replace("retries: 60\n", "retries: 3\n").replace("delay: 5\n", "delay: 1\n")
+    )
+
+    def _run(tasks, extravars=None, cmdline=None):
+        playbook = tasks_dir / "play.yaml"
+        playbook.write_text(yaml.safe_dump([{
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "tasks": tasks,
+        }]))
+        return run(
+            private_data_dir=str(tmp_path),
+            playbook=str(playbook),
+            extravars=extravars or {},
+            cmdline=cmdline,
+        )
+
+    return _run
+
+
+@pytest.fixture
+def real_modules(monkeypatch, tmp_path):
+    """Run command and shell for real instead of the mocks in library/."""
+    config = tmp_path / "ansible.cfg"
+    config.touch()
+    monkeypatch.setenv("ANSIBLE_LIBRARY", "/nonexistent")
+    monkeypatch.setenv("ANSIBLE_CONFIG", str(config))
+
+
+@pytest.fixture
+def operator_sources():
+    files = [SOURCES / "kitware.list", ROCM_LIST]
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    for source in files:
+        source.write_text(OPERATOR_SOURCE)
+    yield files
+    for source in files:
+        source.unlink(missing_ok=True)
+
+
+def finished_tasks(result):
+    return [
+        e["event_data"]["task"] for e in result.events
+        if e["event"] in ("runner_on_ok", "runner_on_failed")
+    ]
+
+
+@pytest.mark.parametrize("path", APT_LOCKS)
+def test_wait_continues_after_the_holder_releases_the_lock(hold_lock, play, path):
+    holder = hold_lock(path, 2)
+
+    result = play([{"include_tasks": "wait_apt_locks.yaml"}])
+
+    assert result.rc == 0, result.stdout.read()
+    assert not holder.is_alive()
+
+
+def test_packages_stops_and_keeps_the_holder(hold_lock, play):
+    holder = hold_lock(DPKG_LOCK, 120)
+    inode = os.stat(DPKG_LOCK).st_ino
+
+    result = play([{"include_tasks": "packages.yaml"}], {"FIX_DNS": False})
+
+    output = result.stdout.read()
+    assert result.rc != 0
+    assert f"{DPKG_LOCK} " in output and f" {holder.pid}" in output
+    assert "Do not delete the lock file" in output
+    assert "Stop the apt timers" not in finished_tasks(result)
+    assert holder.is_alive()
+    assert os.stat(DPKG_LOCK).st_ino == inode
+
+
+def test_packages_keeps_the_sources_of_the_operator(play, operator_sources):
+    result = play([{"include_tasks": "packages.yaml"}], {"FIX_DNS": False})
+
+    assert result.rc == 0, result.stdout.read()
+    assert "Install required packages" in finished_tasks(result)
+    assert [s.read_text() for s in operator_sources] == [OPERATOR_SOURCE] * 2
+
+
+def test_dry_run_does_not_wait_for_the_lock(hold_lock, play):
+    hold_lock(DPKG_LOCK, 120)
+
+    result = play(
+        [{"include_tasks": "packages.yaml"}], {"FIX_DNS": False}, cmdline="--check"
+    )
+
+    assert result.rc == 0, result.stdout.read()
+
+
+def test_cache_update_waits_for_the_lists_lock(
+    hold_lock, play, real_modules, tmp_path, monkeypatch
+):
+    """DPkg::Lock::Timeout does not cover the lists lock, so the task retries."""
+    apt_conf = tmp_path / "no-sources.conf"
+    apt_conf.write_text(
+        'Dir::Etc::sourcelist "/dev/null"; Dir::Etc::sourceparts "/dev/null";'
+    )
+    monkeypatch.setenv("APT_CONFIG", str(apt_conf))
+    update, = named_tasks("packages.yaml", "Update apt cache with timeout")
+    assert update["retries"] * update["delay"] == 300
+    update["delay"] = 1
+    hold_lock(LISTS_LOCK, 5)
+
+    result = play([update])
+
+    assert result.rc == 0, result.stdout.read()
+
+
+@pytest.mark.parametrize("existed", [True, False])
+def test_rocm_list_stays_only_if_it_existed_before(
+    play, real_modules, tmp_path, existed
+):
+    """Install a package that ships rocm.list, as amdgpu-install does."""
+    package = tmp_path / "pkg"
+    shipped = package / ROCM_LIST.relative_to("/")
+    shipped.parent.mkdir(parents=True)
+    shipped.write_text("# source of the package\n")
+    (package / "DEBIAN").mkdir()
+    (package / "DEBIAN/conffiles").write_text(f"{ROCM_LIST}\n")
+    (package / "DEBIAN/control").write_text(
+        "Package: bloom-test-installer\nVersion: 1\nArchitecture: all\n"
+        "Maintainer: test <test@example.com>\nDescription: test\n"
+    )
+    deb = Path("/tmp/bloom-test-installer.deb")
+    subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
+    ROCM_LIST.unlink(missing_ok=True)
+    if existed:
+        ROCM_LIST.write_text(OPERATOR_SOURCE)
+
+    try:
+        result = play(
+            named_tasks(
+                "gpu_driver_only.yaml",
+                "Check for a ROCm repository file of the operator",
+                "Install production amdgpu-install repository package",
+                "Remove ROCm repositories from driver-only installation",
+            ),
+            {
+                "gpu_driver_needs_install": True,
+                "gpu_driver_deb_package": deb.name,
+                "gpu_driver_installer_installed_version": {"stdout": ""},
+                "gpu_driver_installer_expected_version": {"stdout": "1"},
+                "gpu_driver_installer_installed_state": {"stdout": ""},
+            },
+        )
+
+        assert result.rc == 0, result.stdout.read()
+        subprocess.run(["dpkg", "--status", "bloom-test-installer"], check=True)
+        if existed:
+            assert ROCM_LIST.read_text() == OPERATOR_SOURCE
+        else:
+            assert not ROCM_LIST.exists()
+    finally:
+        subprocess.run(["dpkg", "--purge", "bloom-test-installer"])
+        ROCM_LIST.unlink(missing_ok=True)
+        deb.unlink()
+
+
+def test_amdgpu_install_waits_for_the_locks(
+    hold_lock, play, real_modules, tmp_path, monkeypatch
+):
+    """amdgpu-install calls apt-get itself, so it gets the timeout from APT_CONFIG."""
+    log = Path("/tmp/bloom_driver_install.log")
+    stub = tmp_path / "bin/amdgpu-install"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\napt-config dump DPkg::Lock::Timeout\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
+    install, = named_tasks(
+        "gpu_driver_only.yaml", "Install production amdgpu DKMS driver"
+    )
+    for task in tasks_in([install]):
+        if "until" in task:
+            task["delay"] = 1
+    holder = hold_lock(LISTS_LOCK, 2)
+
+    result = play(
+        [install],
+        {"gpu_driver_needs_install": True, "gpu_driver_kernel_packages": ["linux"]},
+    )
+
+    assert result.rc == 0, result.stdout.read()
+    assert not holder.is_alive()
+    assert log.read_text().strip() == 'DPkg::Lock::Timeout "300";'
+
+
+def test_every_apt_task_waits_300_seconds():
+    checked = 0
+    for path in PLAYBOOKS.rglob("*.yaml"):
+        content = yaml.safe_load(path.read_text())
+        if not isinstance(content, list):
+            continue
+        for task in tasks_in(content):
+            if "apt" in task:
+                checked += 1
+                assert task["apt"].get("lock_timeout") == 300, (path.name, task["name"])
+            argv = str((task.get("command") or {}).get("argv", "")
+                       if isinstance(task.get("command"), dict) else "")
+            if "apt-get" in argv:
+                checked += 1
+                assert "DPkg::Lock::Timeout=300" in argv, (path.name, task["name"])
+    assert checked >= 9

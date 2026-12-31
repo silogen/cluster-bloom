@@ -82,6 +82,7 @@
   apt:
     name: "{{ gpu_driver_kernel_packages + ['python3-setuptools', 'python3-wheel'] }}"
     state: present
+    lock_timeout: 300
   when: gpu_driver_needs_install | bool
   environment:
     DEBIAN_FRONTEND: noninteractive
@@ -124,14 +125,26 @@
   changed_when: false
   when: gpu_driver_needs_install | bool
 
+- name: Check for a ROCm repository file of the operator
+  stat:
+    path: /etc/apt/sources.list.d/rocm.list
+  register: gpu_driver_rocm_list_before
+  when: gpu_driver_needs_install | bool
+
+# --force-confnew also replaces a rocm.list that existed before, so exclude the
+# file in that case. The path /nonexistent excludes nothing.
 - name: Install production amdgpu-install repository package
   command:
     argv:
       - apt-get
       - -o
+      - DPkg::Lock::Timeout=300
+      - -o
       - "Dpkg::Options::=--force-confnew"
       - -o
       - "Dpkg::Options::=--force-confmiss"
+      - -o
+      - "Dpkg::Options::=--path-exclude={{ gpu_driver_rocm_list_before.stat.exists | ternary('/etc/apt/sources.list.d/rocm.list', '/nonexistent') }}"
       - install
       - --yes
       - --allow-downgrades
@@ -152,11 +165,14 @@
   file:
     path: /etc/apt/sources.list.d/rocm.list
     state: absent
-  when: gpu_driver_needs_install | bool
+  when:
+    - gpu_driver_needs_install | bool
+    - not gpu_driver_rocm_list_before.stat.exists
 
 - name: Refresh production driver repository metadata
   apt:
     update_cache: true
+    lock_timeout: 300
   when: gpu_driver_needs_install | bool
   environment:
     DEBIAN_FRONTEND: noninteractive
@@ -199,12 +215,17 @@
           Pin: version *
           Pin-Priority: 1001
 
+    - name: Wait for other package operations to finish
+      include_tasks: wait_apt_locks.yaml
+
     - name: Launch production amdgpu DKMS install in the background
       shell:
         executable: /bin/bash
         cmd: |
           set -e
           rm -f /tmp/bloom_driver_install.rc /tmp/bloom_driver_install.done
+          echo 'DPkg::Lock::Timeout "300";' > /tmp/bloom_driver_install.apt.conf
+          export APT_CONFIG=/tmp/bloom_driver_install.apt.conf
           nohup setsid bash -c '
             amdgpu-install --usecase=dkms --yes --allow-downgrades > /tmp/bloom_driver_install.log 2>&1
             echo $? > /tmp/bloom_driver_install.rc

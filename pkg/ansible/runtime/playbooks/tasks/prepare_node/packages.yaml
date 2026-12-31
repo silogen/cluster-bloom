@@ -109,13 +109,16 @@
               Manual DNS configuration may be required.
       when: (dns_needs_fixing | bool) and dns_verify is defined and dns_verify.rc != 0
 
-- name: Stop services that may lock apt
+- name: Wait for other package operations to finish
+  include_tasks: wait_apt_locks.yaml
+
+# Stop only the timers. A stop of unattended-upgrades.service or of the
+# apt-daily services can interrupt an upgrade that started after the wait. The
+# apt tasks below wait for such an upgrade.
+- name: Stop the apt timers
   shell: |
-    systemctl stop unattended-upgrades.service || true
     systemctl stop apt-daily.timer || true
     systemctl stop apt-daily-upgrade.timer || true
-    systemctl kill --kill-who=all apt-daily.service || true
-    systemctl kill --kill-who=all apt-daily-upgrade.service || true
   ignore_errors: yes
 
 # Written before any package is installed so the policy is on disk even if a
@@ -137,41 +140,6 @@
       Unattended-Upgrade::Automatic-Reboot "false";
       Unattended-Upgrade::Automatic-Reboot-WithUsers "false";
 
-- name: Wait for apt locks to be released
-  shell: |
-    timeout 90 bash -c 'while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 1; done' || true
-    timeout 90 bash -c 'while fuser /var/lib/apt/lists/lock >/dev/null 2>&1; do sleep 1; done' || true
-  ignore_errors: yes
-
-- name: Clean apt lists and locks
-  shell: |
-    killall apt apt-get dpkg 2>/dev/null || true
-    rm -f /var/lib/apt/lists/lock
-    rm -f /var/cache/apt/archives/lock
-    rm -f /var/lib/dpkg/lock*
-    dpkg --configure -a || true
-    rm -rf /var/lib/apt/lists/*
-    mkdir -p /var/lib/apt/lists/partial
-  ignore_errors: yes
-
-- name: Disable problematic apt repositories
-  shell: |
-    if [ -f /etc/apt/sources.list.d/kitware.list ]; then
-      mv /etc/apt/sources.list.d/kitware.list /etc/apt/sources.list.d/kitware.list.disabled || true
-    fi
-  ignore_errors: yes
-
-# amdgpu-install's .deb ships /etc/apt/sources.list.d/rocm.list as a conffile,
-# so it survives on disk from any prior run (partial or complete) regardless
-# of whether this run installs a driver. Bloom's driver-only flow never needs
-# it (see gpu_driver_only.yaml), and a stale/unreachable rocm entry here fails
-# apt-get update below for every subsequent task, not just GPU ones.
-- name: Remove stale ROCm apt repository left by a previous amdgpu-install run
-  file:
-    path: /etc/apt/sources.list.d/rocm.list
-    state: absent
-  ignore_errors: yes
-
 - name: Ensure universe repository is enabled
   shell: |
     add-apt-repository -y --no-update universe || true
@@ -179,16 +147,17 @@
     DEBIAN_FRONTEND: noninteractive
   ignore_errors: yes
 
+# apt-get update does not wait for the lists lock, so retry for 5 minutes while
+# another process holds it. Other errors stop the run after 3 attempts.
 - name: Update apt cache with timeout
-  shell: timeout 300 apt-get update --allow-insecure-repositories
-  environment:
-    DEBIAN_FRONTEND: noninteractive
-    APT_KEY_DONT_WARN_ON_DANGEROUS_USAGE: "1"
+  command: timeout 300 apt-get update
   register: apt_update_result
-  until: apt_update_result.rc == 0
-  retries: 3
+  until: >-
+    apt_update_result.rc == 0 or
+    (apt_update_result.attempts >= 3 and
+     '/var/lib/apt/lists/lock' not in apt_update_result.stderr)
+  retries: 30
   delay: 10
-  ignore_errors: no
 
 - name: Install required packages
   apt:
@@ -200,8 +169,7 @@
       - curl
       - wget
     state: present
-    update_cache: yes
-    cache_valid_time: 3600
+    lock_timeout: 300
   environment:
     DEBIAN_FRONTEND: noninteractive
     NEEDRESTART_MODE: a

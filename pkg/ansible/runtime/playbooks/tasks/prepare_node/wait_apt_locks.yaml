@@ -1,0 +1,27 @@
+---
+# Purpose: Wait up to 5 minutes until no other process holds an apt lock
+# Dependencies: none
+# Usage: Included before the first apt work and before amdgpu-install
+#
+# apt waits only for the dpkg locks (DPkg::Lock::Timeout). It fails at once on
+# the locks of the package lists and of the download directory.
+
+- name: Wait for a free apt lock
+  when: not ansible_check_mode
+  block:
+    - name: Wait until no other process holds an apt lock
+      shell: >-
+        lslocks --noheadings --notruncate --output PATH,COMMAND,PID
+        | grep -E '^/var/(lib/dpkg/lock|lib/apt/lists/lock|cache/apt/archives/lock)' || true
+      register: apt_locks
+      until: apt_locks.stdout == ''
+      retries: 60
+      delay: 5
+      changed_when: false
+  rescue:
+    - name: Stop because another process holds an apt lock
+      fail:
+        msg: |
+          Another process still holds an apt lock after 5 minutes (lock file, command, PID):
+          {{ apt_locks.stdout }}
+          Bloom did not stop this process. Wait until it ends, or correct it if it hangs, then run bloom again. Do not delete the lock file.
