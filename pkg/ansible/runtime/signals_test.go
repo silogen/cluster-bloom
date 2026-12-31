@@ -278,3 +278,53 @@ func TestSecondSignalDuringExitCleanupForcesImmediateExit(t *testing.T) {
 	close(hookBlock)
 	<-exitCodes
 }
+
+// When the terminal of "sudo bloom" closes, bloom gets one SIGHUP from the
+// kernel and one from sudo.
+func TestSecondHangupDoesNotForceExit(t *testing.T) {
+	t.Run("during exit cleanup", func(t *testing.T) {
+		resetSignalState(t)
+		defer resetSignalState(t)
+
+		hookStarted := make(chan struct{})
+		hookBlock := make(chan struct{})
+		SetPreExitHook(func() error {
+			close(hookStarted)
+			<-hookBlock
+			return nil
+		})
+		exitCodes := make(chan int, 2)
+		exitFunc = func(code int) { exitCodes <- code }
+
+		go handleSignal(syscall.SIGHUP)
+		<-hookStarted
+		handleSignal(syscall.SIGHUP)
+
+		if len(exitCodes) != 0 {
+			t.Errorf("bloom exited with %d before the cleanup was complete", <-exitCodes)
+		}
+		close(hookBlock)
+		if code := <-exitCodes; code != 129 {
+			t.Errorf("exit code = %d, want 129", code)
+		}
+	})
+
+	t.Run("during a critical section", func(t *testing.T) {
+		resetSignalState(t)
+		defer resetSignalState(t)
+
+		var exitCodes []int
+		exitFunc = func(code int) { exitCodes = append(exitCodes, code) }
+
+		EnterCriticalSection("test-op")
+		handleSignal(syscall.SIGHUP)
+		handleSignal(syscall.SIGHUP)
+
+		if len(exitCodes) != 0 {
+			t.Errorf("bloom exited with %v in the critical section", exitCodes)
+		}
+		if !ExitCriticalSection() || len(exitCodes) != 1 || exitCodes[0] != 129 {
+			t.Errorf("exit codes after the critical section = %v, want [129]", exitCodes)
+		}
+	})
+}

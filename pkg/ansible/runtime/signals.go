@@ -91,6 +91,13 @@ func dispatchSignals(ch <-chan os.Signal) {
 func handleSignal(sig os.Signal) {
 	globalCriticalSection.mu.Lock()
 
+	// A closed terminal can send more than one SIGHUP, for example through sudo.
+	// One that follows an earlier signal is not a request to force the exit.
+	if sig == syscall.SIGHUP && (globalCriticalSection.exiting || globalCriticalSection.pendingExit) {
+		globalCriticalSection.mu.Unlock()
+		return
+	}
+
 	if globalCriticalSection.exiting {
 		// Signal received while pre-exit cleanup is running - force exit
 		fmt.Fprintf(os.Stderr, "\n🔥 FORCE EXIT - Interrupted during exit cleanup!\n")

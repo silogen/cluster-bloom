@@ -72,9 +72,10 @@ on a signal (`signals.go`). If you change the executor, keep that cleanup path.
 A leaked key or a damaged `authorized_keys` file is the worst failure this code
 can cause. `runWithCleanup` registers the cleanup before it installs the key.
 The cleanup restores `authorized_keys` before it writes any output or removes
-files from the work directory, because both can block. A second signal during
-the cleanup, a SIGKILL or a crash skips the remaining steps. `README.md` lists
-what can remain, under "Interrupted Runs".
+files from the work directory, because both can block. A second SIGINT, SIGTERM
+or SIGQUIT during the cleanup, a SIGKILL or a crash skips the remaining steps.
+A second SIGHUP does not, because a closed terminal can send two. `README.md`
+lists what can remain, under "Interrupted Runs".
 
 `RunContainer` and `RunChild` run on Linux only (`executor_linux.go`, with an
 `executor_other.go` stub), and so does the disk-safety code. Builds for other
