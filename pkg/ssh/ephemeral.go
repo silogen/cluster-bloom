@@ -321,10 +321,6 @@ func (e *EphemeralSSHManager) restoreAuthorizedKeysFromBackup() error {
 	if err != nil {
 		return fmt.Errorf("backup %s is missing or unreadable; authorized_keys left untouched: %w", e.AuthorizedKeysBackup, err)
 	}
-	if len(content) == 0 {
-		// Empty backup might be valid (no existing keys), but log it
-		fmt.Printf("      ⚠️ Backup file is empty (may be valid if no keys existed)\n")
-	}
 
 	mode := os.FileMode(0600)
 	var uid, gid int
@@ -339,8 +335,13 @@ func (e *EphemeralSSHManager) restoreAuthorizedKeysFromBackup() error {
 	if err := fileutil.WriteAtomicallyOwned(e.AuthorizedKeysPath, content, mode, uid, gid); err != nil {
 		return fmt.Errorf("failed to restore %s from backup: %w", e.AuthorizedKeysPath, err)
 	}
-
 	e.isInstalled = false
+
+	// Print after the restore, because a write to a full output pipe blocks.
+	if len(content) == 0 {
+		// Empty backup might be valid (no existing keys), but log it
+		fmt.Printf("      ⚠️ Backup file is empty (may be valid if no keys existed)\n")
+	}
 	return nil
 }
 

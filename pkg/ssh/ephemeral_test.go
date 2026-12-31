@@ -10,7 +10,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testEphemeralKeyLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBloomEphemeralTestKeyPlaceholder00000 bloom-ephemeral@localhost # bloom-ephemeral-key\n"
@@ -300,5 +302,44 @@ func TestCleanupReportsUnrestorableBackup(t *testing.T) {
 	}
 	if !bytes.Equal(got, live) {
 		t.Errorf("authorized_keys after a failed Cleanup() = %d bytes, want the %d-byte pre-cleanup content left intact", len(got), len(live))
+	}
+}
+
+// Nobody may read the output, for example when a pager waits for the operator.
+// A write to a full pipe then blocks, and it must not delay the restore.
+func TestCleanupRestoresAnEmptyFileWhileOutputIsBlocked(t *testing.T) {
+	m := newTestManager(t)
+	seedInstalledState(t, m)
+	if err := os.WriteFile(m.AuthorizedKeysBackup, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd := int(writer.Fd())
+	syscall.SetNonblock(fd, true)
+	for err = nil; err == nil; {
+		_, err = syscall.Write(fd, make([]byte, 4096))
+	}
+	syscall.SetNonblock(fd, false)
+	stdout := os.Stdout
+	os.Stdout = writer
+	done := make(chan error)
+	go func() { done <- m.Cleanup() }()
+
+	restored := false
+	for deadline := time.Now().Add(2 * time.Second); !restored && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		info, err := os.Stat(m.AuthorizedKeysPath)
+		restored = err == nil && info.Size() == 0
+	}
+	reader.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Cleanup() error = %v", err)
+	}
+	os.Stdout = stdout
+
+	if !restored {
+		t.Error("Cleanup() did not restore authorized_keys while the output was blocked")
 	}
 }

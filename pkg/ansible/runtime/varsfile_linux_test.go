@@ -26,6 +26,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,18 +42,26 @@ func newRunFixture(t *testing.T) (manager *ssh.EphemeralSSHManager, varsPath str
 	resetSignalState(t)
 	t.Cleanup(func() { resetSignalState(t) })
 
+	manager = newRunManager(t, t.TempDir())
+	if err := manager.Setup(); err != nil {
+		t.Fatalf("Setup() = %v", err)
+	}
+	return manager, filepath.Join(filepath.Dir(manager.PrivateKeyPath), varsFileName)
+}
+
+func newRunManager(t *testing.T, root string) *ssh.EphemeralSSHManager {
+	t.Helper()
 	current, err := user.Current()
 	if err != nil {
 		t.Skipf("cannot determine current user: %v", err)
 	}
 
-	root := t.TempDir()
 	homeSSHDir := filepath.Join(root, "home", ".ssh")
 	workSSHDir := filepath.Join(root, "work", "ssh")
 	if err := os.MkdirAll(homeSSHDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager = &ssh.EphemeralSSHManager{
+	manager := &ssh.EphemeralSSHManager{
 		WorkDir:              filepath.Join(root, "work"),
 		Username:             current.Username,
 		PrivateKeyPath:       filepath.Join(workSSHDir, "id_ephemeral"),
@@ -63,10 +72,7 @@ func newRunFixture(t *testing.T) (manager *ssh.EphemeralSSHManager, varsPath str
 	if err := os.WriteFile(manager.AuthorizedKeysPath, []byte(originalAuthorizedKeys), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.Setup(); err != nil {
-		t.Fatalf("Setup() = %v", err)
-	}
-	return manager, filepath.Join(workSSHDir, varsFileName)
+	return manager
 }
 
 func assertAuthorizedKeysRestored(t *testing.T, manager *ssh.EphemeralSSHManager) {
@@ -211,4 +217,96 @@ func TestOpenLogFileNarrowsAnExistingFile(t *testing.T) {
 	if content, _ := os.ReadFile(path); !strings.HasPrefix(string(content), "old\nnew") {
 		t.Errorf("content = %q, want the old text kept", content)
 	}
+}
+
+// TestBloomProcess is not a test. startBloom runs it in a separate process, so
+// that a test can send real signals to the real handler.
+func TestBloomProcess(t *testing.T) {
+	root := os.Getenv("BLOOM_TEST_ROOT")
+	if root == "" {
+		t.Skip("only for startBloom")
+	}
+	manager := newRunManager(t, root)
+	if err := manager.Setup(); err != nil {
+		t.Fatal(err)
+	}
+	ready := filepath.Join(root, "ready")
+	os.Exit(runWithCleanup(manager, []byte(`{"JOIN_TOKEN":"secret"}`), exec.Command("sh", "-c", "touch '"+ready+"'; exec sleep 60")))
+}
+
+func startBloom(t *testing.T, output *os.File) (cmd *exec.Cmd, manager *ssh.EphemeralSSHManager) {
+	t.Helper()
+	root := t.TempDir()
+	cmd = exec.Command(os.Args[0], "-test.run=^TestBloomProcess$")
+	cmd.Env = append(os.Environ(), "BLOOM_TEST_ROOT="+root)
+	cmd.Stdout = output
+	cmd.Stderr = output
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	waitFor(t, "the start of the run", func() bool {
+		_, err := os.Stat(filepath.Join(root, "ready"))
+		return err == nil
+	})
+	return cmd, &ssh.EphemeralSSHManager{
+		PrivateKeyPath:     filepath.Join(root, "work", "ssh", "id_ephemeral"),
+		AuthorizedKeysPath: filepath.Join(root, "home", ".ssh", "authorized_keys"),
+	}
+}
+
+func waitFor(t *testing.T, what string, condition func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !condition(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Errorf("timeout while waiting for %s", what)
+			return
+		}
+	}
+}
+
+func TestInterruptCleansUpWithoutAnOutputReader(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bloom, manager := startBloom(t, writer)
+	writer.Close()
+	reader.Close()
+
+	bloom.Process.Signal(os.Interrupt)
+	bloom.Wait()
+
+	if code := bloom.ProcessState.ExitCode(); code != 130 {
+		t.Errorf("bloom ended with %v, want exit code 130", bloom.ProcessState)
+	}
+	assertRunFilesGone(t, manager)
+	assertAuthorizedKeysRestored(t, manager)
+}
+
+// A pager that waits for the operator does not read the pipe, so each write to
+// a full pipe blocks.
+func TestInterruptCleansUpWhileOutputIsBlocked(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	fd := int(writer.Fd())
+	syscall.SetNonblock(fd, true)
+	for err = nil; err == nil; {
+		_, err = syscall.Write(fd, make([]byte, 4096))
+	}
+	syscall.SetNonblock(fd, false)
+	bloom, manager := startBloom(t, writer)
+	writer.Close()
+
+	bloom.Process.Signal(os.Interrupt)
+
+	waitFor(t, "the cleanup", func() bool {
+		_, err := os.Stat(filepath.Dir(manager.PrivateKeyPath))
+		return os.IsNotExist(err)
+	})
+	assertAuthorizedKeysRestored(t, manager)
 }
