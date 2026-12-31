@@ -148,15 +148,21 @@ the devices. `bloom cleanup --preflight-only` validates and changes nothing.
 
 ### Secrets
 
-`JOIN_TOKEN`, `DOCKERHUB_TOKEN` and the TLS key paths travel from `bloom.yaml`
-through `ConfigToAnsibleVars` into the `ansible-playbook` argv. The Go layer
-prints neither the argv nor the config, so nothing leaks from it. Keep it that
-way.
+Every local user can read the arguments of a process. Bloom therefore writes
+all configuration values, `JOIN_TOKEN` and `DOCKERHUB_TOKEN` included, to
+`ssh/ansible-vars.json` with mode `0600`. The `ansible-playbook` argv holds only
+`-e @/root/.ssh/ansible-vars.json`. Bloom removes the file when the run ends,
+also on a signal, before it restores `authorized_keys`. A failed removal prints
+a warning and must not stop that restore. The Go layer does not print the
+config. Keep it that way. The `-e` values that an operator gives to `bloom run`
+stay in the argv, so a secret belongs in a `--config` file.
 
 On the Ansible side, put `no_log: true` on any task that reads or writes a
-secret. The playbooks already do this in 17 places, for example in
-`tasks/deploy_clusterforge/bootstrap_openbao.yaml`. Write a file that holds
-credentials with mode `0600`, as `/etc/rancher/rke2/registries.yaml` does.
+secret. Write a file that holds credentials with mode `0600`, as
+`/etc/rancher/rke2/registries.yaml` does. Send a token to `kubectl exec -i` with
+the `stdin:` parameter, as `tasks/deploy_clusterforge/bootstrap_openbao.yaml`
+does. The process list and the Kubernetes audit log show the arguments of
+`kubectl exec`.
 
 ## Conventions
 

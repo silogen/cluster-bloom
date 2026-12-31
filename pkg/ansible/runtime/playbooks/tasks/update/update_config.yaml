@@ -166,11 +166,15 @@
             gitea_token: "{{ gitea_token_b64.stdout | b64decode }}"
           no_log: true
 
+        # Send the token on standard input. The process list shows the arguments
+        # of kubectl exec, and the Kubernetes audit log keeps them.
         - name: Fetch current values.yaml from cluster-values repo via kubectl exec
           shell: |
-            /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml exec -n cf-gitea deploy/gitea -c gitea -- \
-              curl -s -H "Authorization: token {{ gitea_token }}" \
+            /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml exec -i -n cf-gitea deploy/gitea -c gitea -- \
+              curl -s -H @- \
               http://gitea-http.cf-gitea.svc:3000/api/v1/repos/cluster-org/cluster-values/contents/values.yaml
+          args:
+            stdin: "Authorization: token {{ gitea_token }}"
           register: current_values_response
           changed_when: false
           no_log: true
@@ -219,12 +223,14 @@
 
         - name: Commit updated values.yaml to Gitea via kubectl exec
           shell: |
-            /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml exec -n cf-gitea deploy/gitea -c gitea -- \
+            /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml exec -i -n cf-gitea deploy/gitea -c gitea -- \
               curl -s -X PUT \
-              -H "Authorization: token {{ gitea_token }}" \
+              -H @- \
               -H "Content-Type: application/json" \
               -d '{{ gitea_api_body_dict | to_json }}' \
               http://gitea-http.cf-gitea.svc:3000/api/v1/repos/cluster-org/cluster-values/contents/values.yaml
+          args:
+            stdin: "Authorization: token {{ gitea_token }}"
           register: gitea_commit_result
           changed_when: false
           no_log: true

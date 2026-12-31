@@ -72,7 +72,7 @@ See `./bloom --help` for the full configuration field reference, or `docs/config
 
 ### Additional Node Setup
 
-After setting up the first node, it will generate a command in `additional_node_command.txt` that you can run on other nodes to join them to the cluster:
+After setting up the first node, it will generate a command in `additional_node_command.txt` that you can run on other nodes to join them to the cluster. The file contains the join token, so only its owner can read it. `sudo cat additional_node_command.txt` shows the command:
 
 ```sh
 # Example (actual command will be different)
@@ -159,7 +159,7 @@ cd bloom-playbook && ansible-playbook cluster-bloom.yaml
 
 **Important Notes:**
 - `--export` writes a self-contained playbook directory to `./bloom-playbook/` (overwrites if exists), containing the root playbook, `bloom-vars.yaml`, `inventory.ini`, `ansible.cfg`, and the `tasks/` and `manifests/` trees
-- Configuration values from your bloom.yaml are written to `bloom-vars.yaml`
+- Configuration values from your bloom.yaml are written to `bloom-vars.yaml`, which only its owner can read because it can contain tokens
 - Exported playbooks work with `sudo ./bloom run bloom-playbook/cluster-bloom.yaml` or `cd bloom-playbook && ansible-playbook cluster-bloom.yaml`
 - `--destroy-data` cannot be combined with `--export`
 - **Existing Installations**: For existing cluster installations, run `bloom cleanup bloom.yaml` (or `bloom cli bloom.yaml --destroy-data`) before export or redeployment
@@ -380,6 +380,8 @@ sudo ./bloom run bloom-playbook/cluster-bloom.yaml --config additional-config.ya
 # Run with verbose output
 sudo ./bloom run bloom-playbook/cluster-bloom.yaml --verbose
 ```
+
+Put tokens and passwords in the `--config` file. All local users can see a value that you give with `-e` in the process list.
 
 > **GPU nodes**: Bloom accepts only the six exact driver tuples in the
 > [supported matrix](#supported-amd-gpu-drivers). Unknown, mixed, or ambiguous
