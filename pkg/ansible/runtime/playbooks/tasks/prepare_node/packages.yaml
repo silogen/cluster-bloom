@@ -147,15 +147,16 @@
     DEBIAN_FRONTEND: noninteractive
   ignore_errors: yes
 
-# apt-get update does not wait for the lists lock, so retry for 5 minutes while
-# another process holds it. Other errors stop the run after 3 attempts.
+# Errors other than a busy lock stop the run after 3 attempts.
 - name: Update apt cache with timeout
   command: timeout 300 apt-get update
+  environment:
+    LC_ALL: C
   register: apt_update_result
   until: >-
-    apt_update_result.rc == 0 or
+    apt_update_result is succeeded or
     (apt_update_result.attempts >= 3 and
-     '/var/lib/apt/lists/lock' not in apt_update_result.stderr)
+     'Could not get lock' not in apt_update_result.stderr)
   retries: 30
   delay: 10
 
@@ -169,7 +170,11 @@
       - curl
       - wget
     state: present
-    lock_timeout: 300
+    lock_timeout: 0
+  register: apt_result
+  until: apt_result is succeeded or 'Could not get lock' not in apt_result | string
+  retries: 30
+  delay: 10
   environment:
     DEBIAN_FRONTEND: noninteractive
     NEEDRESTART_MODE: a

@@ -206,6 +206,38 @@ def test_packages_stops_and_keeps_the_holder(hold_lock, play):
     assert os.stat(DPKG_LOCK).st_ino == inode
 
 
+def test_wait_stops_if_it_cannot_read_the_locks(play, real_modules, stub):
+    stub("lslocks", "echo 'lslocks: no /proc' >&2; exit 1")
+
+    result = play([{"include_tasks": "wait_apt_locks.yaml"}])
+
+    output = result.stdout.read()
+    assert result.rc != 0
+    assert "lslocks: no /proc" in output
+    assert "RETRYING" not in output
+
+
+def test_gpu_tag_waits_before_the_first_apt_work(hold_lock, play):
+    """--tags gpu skips packages.yaml and its wait."""
+    tasks = yaml.safe_load((PREPARE_NODE / "gpu_driver_only.yaml").read_text())
+    first_apt = [t["name"] for t in tasks].index("Install DKMS build prerequisites")
+    hold_lock(DPKG_LOCK, 120)
+
+    result = play(
+        tasks[:first_apt + 1],
+        {
+            "gpu_driver_policy_checked": True,
+            "gpu_driver_policy_state": "none",
+            "gpu_driver_target": {"InstallerVersion": "31.40"},
+            "ubuntu_codename": {"stdout": "noble"},
+        },
+    )
+
+    assert result.rc != 0
+    assert "Do not delete the lock file" in result.stdout.read()
+    assert finished_tasks(result)[-1] == "Stop because another process holds an apt lock"
+
+
 def test_packages_keeps_the_sources_of_the_operator(play, operator_sources):
     result = play([{"include_tasks": "packages.yaml"}], {"FIX_DNS": False})
 
@@ -224,20 +256,23 @@ def test_dry_run_does_not_wait_for_the_lock(hold_lock, play):
     assert result.rc == 0, result.stdout.read()
 
 
-def test_cache_update_waits_for_the_lists_lock(
-    hold_lock, play, real_modules, tmp_path, monkeypatch
-):
-    """DPkg::Lock::Timeout does not cover the lists lock, so the task retries."""
-    apt_conf = tmp_path / "no-sources.conf"
+@pytest.fixture
+def apt_source(tmp_path, monkeypatch):
+    """Let apt read one source list that the test writes, and no other source."""
+    source = tmp_path / "test.list"
+    source.touch()
+    apt_conf = tmp_path / "apt.conf"
     apt_conf.write_text(
-        'Dir::Etc::sourcelist "/dev/null"; Dir::Etc::sourceparts "/dev/null";'
+        f'Dir::Etc::sourcelist "{source}"; Dir::Etc::sourceparts "/dev/null";'
     )
     monkeypatch.setenv("APT_CONFIG", str(apt_conf))
-    update, = named_tasks("packages.yaml", "Update apt cache with timeout")
-    assert update["retries"] == 30
+    return source
+
+
+def test_cache_update_waits_for_the_lists_lock(hold_lock, play, real_modules, apt_source):
     hold_lock(LISTS_LOCK, 5)
 
-    result = play([update])
+    result = play(named_tasks("packages.yaml", "Update apt cache with timeout"))
 
     assert result.rc == 0, result.stdout.read()
 
@@ -247,7 +282,7 @@ def install_package(play, real_modules, no_sources, tmp_path):
     """Install a package that ships apt sources, as amdgpu-install does."""
     DRIVER_DIR.mkdir(parents=True, exist_ok=True)
 
-    def _install(version):
+    def _install(version, depends=""):
         package = tmp_path / f"pkg{version}"
         (package / "DEBIAN").mkdir(parents=True)
         for shipped in (AMDGPU_LIST, ROCM_LIST):
@@ -257,7 +292,7 @@ def install_package(play, real_modules, no_sources, tmp_path):
         (package / "DEBIAN/conffiles").write_text(f"{AMDGPU_LIST}\n{ROCM_LIST}\n")
         (package / "DEBIAN/control").write_text(
             f"Package: bloom-test-installer\nVersion: {version}\nArchitecture: all\n"
-            f"Maintainer: test <test@example.com>\nDescription: test\n"
+            f"{depends}Maintainer: test <test@example.com>\nDescription: test\n"
         )
         deb = DRIVER_DIR / f"bloom-test-installer_{version}.deb"
         subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
@@ -314,6 +349,24 @@ def test_installer_restores_its_source_after_the_operator_deletes_it(
     assert AMDGPU_LIST.read_text() == "# source of package 1\n"
 
 
+def test_installer_waits_for_the_archives_lock(hold_lock, install_package):
+    holder = hold_lock("/var/cache/apt/archives/lock", 5)
+
+    result = install_package("1")
+
+    assert result.rc == 0, result.stdout.read()
+    assert not holder.is_alive()
+
+
+def test_installer_does_not_retry_other_errors(install_package):
+    result = install_package("1", depends="Depends: bloom-no-such-package\n")
+
+    output = result.stdout.read()
+    assert result.rc != 0
+    assert "bloom-no-such-package" in output
+    assert "RETRYING" not in output
+
+
 def test_other_driver_release_stops_the_run(play):
     result = play(
         named_tasks("gpu_driver_only.yaml", "Validate production amdgpu-dkms candidate"),
@@ -349,6 +402,10 @@ def install_driver(play, real_modules, stub, tmp_path):
             "Install production amdgpu DKMS driver",
             "Fail if production amdgpu DKMS install did not succeed",
         )
+        for task in tasks_in(tasks):
+            if "nohup" in str(task.get("shell")):
+                assert "sleep 10\n" in task["shell"]["cmd"]
+                task["shell"]["cmd"] = task["shell"]["cmd"].replace("sleep 10", "sleep 1")
         result = play(
             tasks,
             {"gpu_driver_needs_install": True, "gpu_driver_kernel_packages": ["linux"]},
@@ -363,15 +420,14 @@ def install_driver(play, real_modules, stub, tmp_path):
     shutil.rmtree(DRIVER_DIR, ignore_errors=True)
 
 
-def test_amdgpu_install_waits_for_the_locks(hold_lock, install_driver):
-    """amdgpu-install calls apt-get itself, so it gets the timeout from APT_CONFIG."""
-    holder = hold_lock(LISTS_LOCK, 2)
-
-    result, _ = install_driver("apt-config dump DPkg::Lock::Timeout")
+def test_driver_install_retries_a_lock_failure(install_driver, tmp_path):
+    result, calls = install_driver(
+        f"[ $(wc -l < {tmp_path}/calls) -gt 1 ] && exit 0\n"
+        "echo 'E: Could not get lock /var/cache/apt/archives/lock.' >&2; exit 100"
+    )
 
     assert result.rc == 0, result.stdout.read()
-    assert not holder.is_alive()
-    assert (DRIVER_DIR / "install.log").read_text().strip() == 'DPkg::Lock::Timeout "300";'
+    assert calls == 2
 
 
 def test_driver_install_failure_keeps_a_private_log(install_driver):
@@ -386,19 +442,24 @@ def test_driver_install_failure_keeps_a_private_log(install_driver):
     assert (DRIVER_DIR.stat().st_uid, DRIVER_DIR.stat().st_mode & 0o777) == (0, 0o700)
 
 
-def test_every_apt_task_waits_300_seconds():
+def test_every_apt_task_waits_300_seconds_for_a_lock():
     checked = 0
     for path in PLAYBOOKS.rglob("*.yaml"):
         content = yaml.safe_load(path.read_text())
         if not isinstance(content, list):
             continue
         for task in tasks_in(content):
+            command = task.get("command")
+            if "apt" not in task and "apt-get" not in str(command):
+                continue
+            checked += 1
+            where = (path.name, task["name"])
+            assert "'Could not get lock' not in" in task.get("until", ""), where
+            assert task["retries"] * task["delay"] == 300, where
+            # A second timeout inside each attempt would multiply the 300 seconds.
             if "apt" in task:
-                checked += 1
-                assert task["apt"].get("lock_timeout") == 300, (path.name, task["name"])
-            argv = str((task.get("command") or {}).get("argv", "")
-                       if isinstance(task.get("command"), dict) else "")
-            if "apt-get" in argv:
-                checked += 1
-                assert "DPkg::Lock::Timeout=300" in argv, (path.name, task["name"])
-    assert checked >= 9
+                assert task["apt"].get("lock_timeout") == 0, where
+            else:
+                assert "Lock::Timeout" not in str(command), where
+                assert task["environment"]["LC_ALL"] == "C", where
+    assert checked >= 10

@@ -219,7 +219,6 @@
       {{
         [
           'apt-get', '-y',
-          '-o', 'DPkg::Lock::Timeout=300',
           '-o', 'Dir::Etc::preferences=/dev/null',
           '-o', 'Dir::Etc::preferencesparts=/var/lib/bloom/empty-apt-preferences',
           'install',
@@ -232,7 +231,12 @@
     - not (gpu_kernel_headers_available | bool)
     - not (gpu_kernel_marker.attempted | default(false) | bool)
     - gpu_kernel_upgrade_available | default(false) | bool
+  register: apt_result
+  until: apt_result is succeeded or 'Could not get lock' not in apt_result | string
+  retries: 30
+  delay: 10
   environment:
+    LC_ALL: C
     DEBIAN_FRONTEND: noninteractive
     NEEDRESTART_MODE: l
     NEEDRESTART_SUSPEND: "1"

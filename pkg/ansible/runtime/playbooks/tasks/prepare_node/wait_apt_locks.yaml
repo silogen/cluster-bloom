@@ -1,24 +1,31 @@
 ---
 # Purpose: Wait up to 5 minutes until no other process holds an apt lock
 # Dependencies: none
-# Usage: Included before the first apt work and before amdgpu-install
+# Usage: Included before the first apt work of the packages and gpu tags
 #
-# apt waits only for the dpkg locks (DPkg::Lock::Timeout). It fails at once on
-# the locks of the package lists and of the download directory.
+# Another process can take a lock after this check, and lslocks can miss one.
+# Each apt task therefore also retries for 5 minutes on "Could not get lock".
+# DPkg::Lock::Timeout does not cover the locks of the package lists and of the
+# download directory, so the tasks do not use it.
 
 - name: Wait for a free apt lock
   when: not ansible_check_mode
   block:
     - name: Wait until no other process holds an apt lock
-      shell: >-
-        lslocks --noheadings --notruncate --output PATH,COMMAND,PID
-        | grep -E '^/var/(lib/dpkg/lock|lib/apt/lists/lock|cache/apt/archives/lock)' || true
+      shell: |
+        locks=$(lslocks --noheadings --notruncate --output PATH,COMMAND,PID) || exit 1
+        echo "$locks" | grep -E '^/var/(lib/dpkg/lock|lib/apt/lists/lock|cache/apt/archives/lock)' || true
       register: apt_locks
-      until: apt_locks.stdout == ''
+      until: apt_locks.rc != 0 or apt_locks.stdout == ''
       retries: 60
       delay: 5
       changed_when: false
   rescue:
+    - name: Stop because lslocks failed
+      fail:
+        msg: "Bloom cannot check the apt locks: {{ apt_locks.stderr }}"
+      when: apt_locks.rc != 0
+
     - name: Stop because another process holds an apt lock
       fail:
         msg: |

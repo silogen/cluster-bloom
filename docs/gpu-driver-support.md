@@ -112,7 +112,7 @@ When policy state is `none`, Bloom additionally:
    kernel packages to a lower priority. Bloom removes the file when the install
    finishes.
 
-Each step that uses apt waits up to 5 minutes when another process holds the apt
+Each step that uses apt waits up to 5 minutes when another process holds an apt
 lock, then stops with an error. See
 [Apt lock and package sources](installation-guide.md#apt-lock-and-package-sources).
 
