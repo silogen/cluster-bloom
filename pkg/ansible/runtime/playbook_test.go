@@ -59,7 +59,7 @@ func TestAnsibleVarsSurviveBothParsers(t *testing.T) {
 					t.Errorf("%s cannot parse %q: %v", parser, data, err)
 					continue
 				}
-				want := map[string]any{tt.key: tt.value, "BLOOM_DIR": "/bloom", "BLOOM_VERSION": "v1"}
+				want := map[string]any{tt.key: tt.value}
 				if !reflect.DeepEqual(normalize(t, got), normalize(t, want)) {
 					t.Errorf("%s round-trip changed the value\n got: %#v\nwant: %#v", parser, got, want)
 				}
@@ -87,15 +87,15 @@ func normalize(t *testing.T, v any) any {
 func TestAnsibleVarsKeepsConfigOutOfTheArguments(t *testing.T) {
 	config := map[string]any{"JOIN_TOKEN": "join-secret", "DOCKERHUB_TOKEN": "hub-secret"}
 
-	data, args, err := ansibleVars(config, []string{"CUSTOM_VAR=value"}, "/bloom", "v1")
+	data, args, err := ansibleVars(config, nil, "/bloom", "v1")
 	if err != nil {
 		t.Fatalf("ansibleVars: %v", err)
 	}
 
-	// The file comes first, so that a later -e of the operator still wins.
-	want := []string{"-e", "@/root/.ssh/" + varsFileName, "-e", "CUSTOM_VAR=value"}
-	if !reflect.DeepEqual(args, want) {
-		t.Errorf("arguments = %q, want %q", args, want)
+	for _, secret := range []string{"join-secret", "hub-secret"} {
+		if strings.Contains(strings.Join(args, " "), secret) {
+			t.Errorf("the arguments contain %q", secret)
+		}
 	}
 	for _, secret := range []string{"join-secret", "hub-secret"} {
 		if !strings.Contains(string(data), secret) {
@@ -104,5 +104,26 @@ func TestAnsibleVarsKeepsConfigOutOfTheArguments(t *testing.T) {
 	}
 	if len(config) != 2 {
 		t.Errorf("ansibleVars changed the config of the caller: %v", config)
+	}
+}
+
+// ansible-playbook uses the last -e that sets a variable.
+func TestAnsibleVarsPrecedence(t *testing.T) {
+	config := map[string]any{"DOMAIN": "example.com", "bloom_run_id": "run-1"}
+	extraVars := []string{"DOMAIN=other.example.com", "bloom_run_id=override"}
+
+	_, args, err := ansibleVars(config, extraVars, `/work "dir"`, "v1")
+	if err != nil {
+		t.Fatalf("ansibleVars: %v", err)
+	}
+
+	want := []string{
+		"-e", "@/root/.ssh/" + varsFileName,
+		"-e", "DOMAIN=other.example.com",
+		"-e", "bloom_run_id=override",
+		"-e", `{"BLOOM_DIR":"/work \"dir\"","BLOOM_VERSION":"v1","bloom_run_id":"run-1"}`,
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("arguments = %q\nwant %q", args, want)
 	}
 }

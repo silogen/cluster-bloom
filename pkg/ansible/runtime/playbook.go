@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -100,8 +99,9 @@ func extractEmbeddedPlaybooks(destDir string) error {
 }
 
 // RunPlaybookDirect runs a playbook with the variables in config. extraVars are
-// -e values of the operator. They override config and stay arguments of
-// ansible-playbook, so do not put values from a configuration file there.
+// -e values of the operator. They override config, but not the values that
+// describe the run. They stay arguments of ansible-playbook, so do not put
+// values from a configuration file there.
 func RunPlaybookDirect(playbookPath string, dryRun bool, tags string, config map[string]any, extraVars []string, outputMode OutputMode, version string) (int, error) {
 	absPath, err := filepath.Abs(playbookPath)
 	if err != nil {
@@ -173,12 +173,7 @@ func ExtractEmbeddedPlaybooksToDir(destDir string) error {
 // with the ansible-playbook arguments that load it. The process list shows
 // arguments to every user, so config values go only into the file.
 func ansibleVars(config map[string]any, extraVars []string, bloomDir, version string) (varsJSON []byte, args []string, err error) {
-	vars := map[string]any{}
-	maps.Copy(vars, config)
-	vars["BLOOM_DIR"] = bloomDir
-	vars["BLOOM_VERSION"] = version
-
-	varsJSON, err = json.Marshal(vars)
+	varsJSON, err = json.Marshal(config)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode ansible vars: %w", err)
 	}
@@ -187,5 +182,17 @@ func ansibleVars(config map[string]any, extraVars []string, bloomDir, version st
 	for _, v := range extraVars {
 		args = append(args, "-e", v)
 	}
+
+	// These values come last, so that extraVars cannot change them. Bloom offers
+	// a reboot only if the playbook reports the same run ID.
+	runVars := map[string]any{"BLOOM_DIR": bloomDir, "BLOOM_VERSION": version}
+	if runID, ok := config["bloom_run_id"]; ok {
+		runVars["bloom_run_id"] = runID
+	}
+	runJSON, err := json.Marshal(runVars)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode ansible vars of the run: %w", err)
+	}
+	args = append(args, "-e", string(runJSON))
 	return varsJSON, args, nil
 }
