@@ -404,6 +404,8 @@ curl -sfL https://get.rke2.io | INSTALL_RKE2_TYPE="agent" sudo sh -
 
 # Configure RKE2 agent
 sudo mkdir -p /etc/rancher/rke2
+# The file contains the join token, so only root can read it
+sudo install -m 600 /dev/null /etc/rancher/rke2/config.yaml
 cat <<EOF | sudo tee /etc/rancher/rke2/config.yaml
 server: https://\<FIRST_NODE_IP\>:9345
 token: <JOIN_TOKEN>
@@ -431,6 +433,8 @@ curl -sfL https://get.rke2.io | sudo sh -
 
 # Configure RKE2 server
 sudo mkdir -p /etc/rancher/rke2
+# The file contains the join token, so only root can read it
+sudo install -m 600 /dev/null /etc/rancher/rke2/config.yaml
 cat <<EOF | sudo tee /etc/rancher/rke2/config.yaml
 server: https://\<FIRST_NODE_IP\>:9345
 token: <JOIN_TOKEN>
