@@ -364,3 +364,49 @@ func TestSetupAfterCleanupInstallsNoKey(t *testing.T) {
 		t.Errorf("authorized_keys changed after Cleanup():\n%s", got)
 	}
 }
+
+// The write of authorized_keys can fail after the rename, when the key is
+// already active. The FIFO holds the install after its checks, so that the test
+// can make the directory unreadable, which fails only the last step.
+func TestCleanupRestoresAfterInstallFailsLate(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read each directory")
+	}
+	m := newTestManager(t)
+	m.isInstalled = false
+	keys := authorizedKeysFixture(1)
+	if err := os.WriteFile(m.AuthorizedKeysPath, keys, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(m.PublicKeyPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sshDir := filepath.Dir(m.AuthorizedKeysPath)
+
+	done := make(chan error)
+	go func() { done <- m.installPublicKey() }()
+	fifo, err := os.OpenFile(m.PublicKeyPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sshDir, 0300); err != nil {
+		t.Fatal(err)
+	}
+	fifo.WriteString(testEphemeralKeyLine)
+	fifo.Close()
+	err = <-done
+	os.Chmod(sshDir, 0700)
+
+	if err == nil {
+		t.Fatal("installPublicKey() = nil, want an error")
+	}
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); bytes.Equal(got, keys) {
+		t.Fatal("the key is not active, so the test does not cover the late failure")
+	}
+	if err := m.Cleanup(); err != nil {
+		t.Errorf("Cleanup() error = %v", err)
+	}
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); !bytes.Equal(got, keys) {
+		t.Errorf("authorized_keys after Cleanup():\n%s\nwant:\n%s", got, keys)
+	}
+}

@@ -296,11 +296,11 @@ func (e *EphemeralSSHManager) installPublicKey() error {
 		keyEntry := fmt.Sprintf("\n%s %s\n", strings.TrimSpace(string(pubKeyContent)), comment)
 		newContent := append(append([]byte{}, content...), []byte(keyEntry)...)
 
+		// Set before the write, because the write can fail when the key is already active.
+		e.isInstalled = true
 		if err := fileutil.WriteAtomicallyOwned(e.AuthorizedKeysPath, newContent, originalMode, originalUID, originalGID); err != nil {
 			return fmt.Errorf("failed to overwrite original file: %w", err)
 		}
-
-		e.isInstalled = true
 		return nil
 	})
 }
