@@ -115,6 +115,9 @@ Each step that uses apt waits up to 5 minutes when another process holds the apt
 lock, then stops with an error. See
 [Apt lock and package sources](installation-guide.md#apt-lock-and-package-sources).
 
+The log of the last driver installation is
+`/var/lib/bloom/driver-install/install.log`. Only root can read it.
+
 ## Standalone AMD-SMI
 
 `GPU_INSTALL_HOST_TOOLS` defaults to `true`.

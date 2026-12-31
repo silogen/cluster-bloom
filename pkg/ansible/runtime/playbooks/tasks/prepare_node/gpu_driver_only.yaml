@@ -95,10 +95,21 @@
     gpu_driver_deb_package: "amdgpu-install_{{ gpu_driver_target.InstallerVersion }}.{{ gpu_driver_target.InstallerBuild }}_all.deb"
   when: gpu_driver_needs_install | bool
 
+# Root installs the package and reads the exit code from this directory, so no
+# other user may write to it. The log of the last installation stays there.
+- name: Create a private directory for the driver installation
+  file:
+    path: /var/lib/bloom/driver-install
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: gpu_driver_needs_install | bool
+
 - name: Download production amdgpu-install package
   get_url:
     url: "{{ gpu_driver_base_url }}/{{ ubuntu_codename.stdout | trim }}/{{ gpu_driver_deb_package }}"
-    dest: "/tmp/{{ gpu_driver_deb_package }}"
+    dest: "/var/lib/bloom/driver-install/{{ gpu_driver_deb_package }}"
     mode: "0644"
     timeout: 60
   register: gpu_driver_install_download
@@ -108,7 +119,7 @@
   when: gpu_driver_needs_install | bool
 
 - name: Read expected amdgpu-install package version
-  shell: "dpkg-deb -f /tmp/{{ gpu_driver_deb_package }} Version"
+  shell: "dpkg-deb -f /var/lib/bloom/driver-install/{{ gpu_driver_deb_package }} Version"
   register: gpu_driver_installer_expected_version
   changed_when: false
   when: gpu_driver_needs_install | bool
@@ -148,7 +159,7 @@
       - install
       - --yes
       - --allow-downgrades
-      - "/tmp/{{ gpu_driver_deb_package }}"
+      - "/var/lib/bloom/driver-install/{{ gpu_driver_deb_package }}"
   when:
     - gpu_driver_needs_install | bool
     - >-
@@ -223,14 +234,15 @@
         executable: /bin/bash
         cmd: |
           set -e
-          rm -f /tmp/bloom_driver_install.rc /tmp/bloom_driver_install.done
-          echo 'DPkg::Lock::Timeout "300";' > /tmp/bloom_driver_install.apt.conf
-          export APT_CONFIG=/tmp/bloom_driver_install.apt.conf
+          cd /var/lib/bloom/driver-install
+          rm -f install.rc install.done
+          echo 'DPkg::Lock::Timeout "300";' > apt.conf
+          export APT_CONFIG=$PWD/apt.conf
           nohup setsid bash -c '
-            amdgpu-install --usecase=dkms --yes --allow-downgrades > /tmp/bloom_driver_install.log 2>&1
-            echo $? > /tmp/bloom_driver_install.rc
-            touch /tmp/bloom_driver_install.done
-          ' </dev/null >/tmp/bloom_driver_install.launch.log 2>&1 &
+            amdgpu-install --usecase=dkms --yes --allow-downgrades > install.log 2>&1
+            echo $? > install.rc
+            touch install.done
+          ' </dev/null >launch.log 2>&1 &
       changed_when: true
       environment:
         DEBIAN_FRONTEND: noninteractive
@@ -241,8 +253,8 @@
       shell:
         executable: /bin/bash
         cmd: |
-          if [ -f /tmp/bloom_driver_install.done ]; then
-            cat /tmp/bloom_driver_install.rc
+          if [ -f /var/lib/bloom/driver-install/install.done ]; then
+            cat /var/lib/bloom/driver-install/install.rc
           else
             echo RUNNING
           fi
@@ -263,7 +275,7 @@
     msg: |
       amdgpu driver install failed with exit code
       {{ gpu_driver_install_poll.stdout | default('unknown') }}.
-      Full output is in /tmp/bloom_driver_install.log on the node.
+      Full output is in /var/lib/bloom/driver-install/install.log on the node.
   when:
     - gpu_driver_needs_install | bool
     - gpu_driver_install_poll.stdout | default('1') != '0'

@@ -27,6 +27,7 @@ APT_LOCKS = [
 ]
 
 ROCM_LIST = SOURCES / "rocm.list"
+DRIVER_DIR = Path("/var/lib/bloom/driver-install")
 OPERATOR_SOURCE = "# source of the operator\n"
 
 
@@ -53,6 +54,9 @@ def named_tasks(filename, *names):
     tasks = yaml.safe_load((PREPARE_NODE / filename).read_text())
     found = [t for t in tasks if t["name"] in names]
     assert [t["name"] for t in found] == list(names)
+    for task in tasks_in(found):
+        if "until" in task:
+            task["delay"] = 1
     return found
 
 
@@ -120,6 +124,21 @@ def real_modules(monkeypatch, tmp_path):
     config.touch()
     monkeypatch.setenv("ANSIBLE_LIBRARY", "/nonexistent")
     monkeypatch.setenv("ANSIBLE_CONFIG", str(config))
+
+
+@pytest.fixture
+def stub(monkeypatch, tmp_path):
+    """Put a shell script in front of a command on PATH."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    def _write(name, script):
+        path = bin_dir / name
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+
+    return _write
 
 
 @pytest.fixture
@@ -214,8 +233,7 @@ def test_cache_update_waits_for_the_lists_lock(
     )
     monkeypatch.setenv("APT_CONFIG", str(apt_conf))
     update, = named_tasks("packages.yaml", "Update apt cache with timeout")
-    assert update["retries"] * update["delay"] == 300
-    update["delay"] = 1
+    assert update["retries"] == 30
     hold_lock(LISTS_LOCK, 5)
 
     result = play([update])
@@ -238,7 +256,8 @@ def test_rocm_list_stays_only_if_it_existed_before(
         "Package: bloom-test-installer\nVersion: 1\nArchitecture: all\n"
         "Maintainer: test <test@example.com>\nDescription: test\n"
     )
-    deb = Path("/tmp/bloom-test-installer.deb")
+    DRIVER_DIR.mkdir(parents=True)
+    deb = DRIVER_DIR / "bloom-test-installer.deb"
     subprocess.run(["dpkg-deb", "--build", package, deb], check=True)
     if existed:
         ROCM_LIST.write_text(OPERATOR_SOURCE)
@@ -268,35 +287,61 @@ def test_rocm_list_stays_only_if_it_existed_before(
             assert not ROCM_LIST.exists()
     finally:
         subprocess.run(["dpkg", "--purge", "bloom-test-installer"])
-        deb.unlink()
+        shutil.rmtree(DRIVER_DIR)
 
 
-def test_amdgpu_install_waits_for_the_locks(
-    hold_lock, play, real_modules, tmp_path, monkeypatch
-):
+@pytest.fixture
+def install_driver(play, real_modules, stub, tmp_path):
+    """Run the driver installation with a script in place of amdgpu-install."""
+    # Another user can create any of these names first.
+    blocked = [Path(f"/tmp/bloom_driver_install.{name}") for name in ("apt.conf", "log")]
+    for path in blocked:
+        path.mkdir()
+
+    def _install(script):
+        calls = tmp_path / "calls"
+        stub("amdgpu-install", f"echo call >> {calls}\n{script}")
+        tasks = named_tasks(
+            "gpu_driver_only.yaml",
+            "Create a private directory for the driver installation",
+            "Install production amdgpu DKMS driver",
+            "Fail if production amdgpu DKMS install did not succeed",
+        )
+        result = play(
+            tasks,
+            {"gpu_driver_needs_install": True, "gpu_driver_kernel_packages": ["linux"]},
+        )
+        assert not Path("/etc/apt/preferences.d/00_bloom_amdgpu_kernel").exists()
+        return result, len(calls.read_text().splitlines())
+
+    yield _install
+
+    for path in blocked:
+        path.rmdir()
+    shutil.rmtree(DRIVER_DIR, ignore_errors=True)
+
+
+def test_amdgpu_install_waits_for_the_locks(hold_lock, install_driver):
     """amdgpu-install calls apt-get itself, so it gets the timeout from APT_CONFIG."""
-    log = Path("/tmp/bloom_driver_install.log")
-    stub = tmp_path / "bin/amdgpu-install"
-    stub.parent.mkdir()
-    stub.write_text("#!/bin/sh\napt-config dump DPkg::Lock::Timeout\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")
-    install, = named_tasks(
-        "gpu_driver_only.yaml", "Install production amdgpu DKMS driver"
-    )
-    for task in tasks_in([install]):
-        if "until" in task:
-            task["delay"] = 1
     holder = hold_lock(LISTS_LOCK, 2)
 
-    result = play(
-        [install],
-        {"gpu_driver_needs_install": True, "gpu_driver_kernel_packages": ["linux"]},
-    )
+    result, _ = install_driver("apt-config dump DPkg::Lock::Timeout")
 
     assert result.rc == 0, result.stdout.read()
     assert not holder.is_alive()
-    assert log.read_text().strip() == 'DPkg::Lock::Timeout "300";'
+    assert (DRIVER_DIR / "install.log").read_text().strip() == 'DPkg::Lock::Timeout "300";'
+
+
+def test_driver_install_failure_keeps_a_private_log(install_driver):
+    result, calls = install_driver("echo 'E: DKMS build failed'; exit 7")
+
+    output = result.stdout.read()
+    log = DRIVER_DIR / "install.log"
+    assert result.rc != 0
+    assert calls == 1
+    assert "exit code\\n7" in output and str(log) in output
+    assert log.read_text() == "E: DKMS build failed\n"
+    assert (DRIVER_DIR.stat().st_uid, DRIVER_DIR.stat().st_mode & 0o777) == (0, 0o700)
 
 
 def test_every_apt_task_waits_300_seconds():
