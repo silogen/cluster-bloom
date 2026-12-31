@@ -99,12 +99,6 @@ The validator rejects unknown keys in `bloom.yaml`, so the Go layer injects the
 internal Ansible vars (`bloom_run_id`, `RKE2_PRESERVE_EXISTING`, `PAUSE_K3S`,
 `bloom_config_file`) after validation.
 
-`DISABLED_STEPS` and `ENABLED_STEPS` are in the schema, with a mutual-exclusion
-constraint. The playbooks and the Go code never read them. A user can set one,
-`bloom --help` lists it, validation accepts it, and nothing happens. Wire them
-up or remove them from the schema and from `README.md`, but do not assume they
-work.
-
 ### Playbook tags are the public interface
 
 `playbooks/cluster-bloom.yaml` imports one task tree per phase, and a tag gates

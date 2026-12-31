@@ -165,8 +165,7 @@ var sectionOrder = map[string]int{
 	"💾 Storage Configuration":            2,
 	"🐳 Container Registry Configuration": 3,
 	"🔒 SSL/TLS Configuration":            4,
-	"⚙️ Advanced Configuration":           5,
-	"💻 Command Line Options":             6,
+	"⚙️ Advanced Configuration":          5,
 }
 
 func sortArguments(args []Argument) {
