@@ -388,6 +388,23 @@ Put tokens and passwords in the `--config` file. All local users can see a value
 > out-of-tree drivers stop deployment before repository or package changes.
 > Existing host ROCm userspace is left untouched.
 
+### Interrupted Runs
+
+Bloom adds a temporary SSH key to `~/.ssh/authorized_keys` of the login user, and keeps the private key and the configuration values in `./ssh/`. It removes them when the run ends, also after one Ctrl+C. A second Ctrl+C during this cleanup, a `kill -9` or a crash of the node can leave these items behind:
+
+- The temporary key in `~/.ssh/authorized_keys`, on a line that contains `bloom-ephemeral@localhost`. The next run stops with an error until you remove it.
+- The private key `ssh/id_ephemeral` and its public key `ssh/id_ephemeral.pub`. The private key gives access to the login user while the line above exists.
+- `ssh/ansible-vars-<random>.json`, which contains the configuration values, tokens included. Only root can read it. The next run does not remove it.
+
+Make sure that no bloom or `ansible-playbook` process is active. Then run these commands as the login user, in the directory where you started bloom:
+
+```sh
+sed -i '/bloom-ephemeral@localhost/d' ~/.ssh/authorized_keys
+sudo sh -c 'rm -f ssh/id_ephemeral ssh/id_ephemeral.pub ssh/ansible-vars-*.json'
+```
+
+Bloom also keeps a backup of the original file as `~/.ssh/authorized_keys.backup.<timestamp>` after each run.
+
 ## Installation Process
 
 Cluster-Bloom performs the following steps during installation:
