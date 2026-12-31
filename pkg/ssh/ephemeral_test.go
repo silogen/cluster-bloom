@@ -343,3 +343,24 @@ func TestCleanupRestoresAnEmptyFileWhileOutputIsBlocked(t *testing.T) {
 		t.Error("Cleanup() did not restore authorized_keys while the output was blocked")
 	}
 }
+
+// The signal handler can run Cleanup before the main goroutine runs Setup.
+func TestSetupAfterCleanupInstallsNoKey(t *testing.T) {
+	m := newTestManager(t)
+	m.isInstalled = false
+	keys := authorizedKeysFixture(1)
+	if err := os.WriteFile(m.AuthorizedKeysPath, keys, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Cleanup(); err != nil {
+		t.Fatalf("Cleanup() error = %v", err)
+	}
+	if err := m.Setup(); err == nil {
+		t.Error("Setup() after Cleanup() = nil, want an error")
+	}
+
+	if got, _ := os.ReadFile(m.AuthorizedKeysPath); !bytes.Equal(got, keys) {
+		t.Errorf("authorized_keys changed after Cleanup():\n%s", got)
+	}
+}

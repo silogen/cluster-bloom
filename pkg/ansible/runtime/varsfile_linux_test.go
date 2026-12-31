@@ -43,9 +43,6 @@ func newRunFixture(t *testing.T) (manager *ssh.EphemeralSSHManager, varsPath str
 	t.Cleanup(func() { resetSignalState(t) })
 
 	manager = newRunManager(t, t.TempDir())
-	if err := manager.Setup(); err != nil {
-		t.Fatalf("Setup() = %v", err)
-	}
 	return manager, filepath.Join(filepath.Dir(manager.PrivateKeyPath), varsFileName)
 }
 
@@ -196,6 +193,9 @@ func TestVarsFileRemovalFailureStillRestoresAuthorizedKeys(t *testing.T) {
 
 func TestBlockedVarsFileDoesNotDelayTheRestore(t *testing.T) {
 	manager, varsPath := newRunFixture(t)
+	if err := manager.Setup(); err != nil {
+		t.Fatal(err)
+	}
 	vars := &varsFile{path: varsPath}
 	if err := vars.write([]byte(`{"JOIN_TOKEN":"secret"}`)); err != nil {
 		t.Fatal(err)
@@ -263,16 +263,14 @@ func TestBloomProcess(t *testing.T) {
 		t.Skip("only for startBloom")
 	}
 	manager := newRunManager(t, root)
-	if err := manager.Setup(); err != nil {
-		t.Fatal(err)
-	}
 	ready := filepath.Join(root, "ready")
 	os.Exit(runWithCleanup(manager, []byte(`{"JOIN_TOKEN":"secret"}`), exec.Command("sh", "-c", "touch '"+ready+"'; exec sleep 60")))
 }
 
-func startBloom(t *testing.T, output *os.File) (cmd *exec.Cmd, manager *ssh.EphemeralSSHManager) {
+// startBloom returns the process and the paths that it uses under root. The
+// process creates the file root/ready when its child command runs.
+func startBloom(t *testing.T, root string, output *os.File) (cmd *exec.Cmd, manager *ssh.EphemeralSSHManager) {
 	t.Helper()
-	root := t.TempDir()
 	cmd = exec.Command(os.Args[0], "-test.run=^TestBloomProcess$")
 	cmd.Env = append(os.Environ(), "BLOOM_TEST_ROOT="+root)
 	cmd.Stdout = output
@@ -282,12 +280,9 @@ func startBloom(t *testing.T, output *os.File) (cmd *exec.Cmd, manager *ssh.Ephe
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
-	waitFor(t, "the start of the run", func() bool {
-		_, err := os.Stat(filepath.Join(root, "ready"))
-		return err == nil
-	})
 	return cmd, &ssh.EphemeralSSHManager{
 		PrivateKeyPath:     filepath.Join(root, "work", "ssh", "id_ephemeral"),
+		PublicKeyPath:      filepath.Join(root, "work", "ssh", "id_ephemeral.pub"),
 		AuthorizedKeysPath: filepath.Join(root, "home", ".ssh", "authorized_keys"),
 	}
 }
@@ -302,12 +297,22 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 	}
 }
 
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
+	waitFor(t, path, func() bool {
+		_, err := os.Stat(path)
+		return err == nil
+	})
+}
+
 func TestInterruptCleansUpWithoutAnOutputReader(t *testing.T) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	bloom, manager := startBloom(t, writer)
+	root := t.TempDir()
+	bloom, manager := startBloom(t, root, writer)
+	waitForFile(t, filepath.Join(root, "ready"))
 	writer.Close()
 	reader.Close()
 
@@ -335,7 +340,9 @@ func TestInterruptCleansUpWhileOutputIsBlocked(t *testing.T) {
 		_, err = syscall.Write(fd, make([]byte, 4096))
 	}
 	syscall.SetNonblock(fd, false)
-	bloom, manager := startBloom(t, writer)
+	root := t.TempDir()
+	bloom, manager := startBloom(t, root, writer)
+	waitForFile(t, filepath.Join(root, "ready"))
 	writer.Close()
 
 	bloom.Process.Signal(os.Interrupt)
@@ -344,5 +351,46 @@ func TestInterruptCleansUpWhileOutputIsBlocked(t *testing.T) {
 		_, err := os.Stat(filepath.Dir(manager.PrivateKeyPath))
 		return os.IsNotExist(err)
 	})
+	assertAuthorizedKeysRestored(t, manager)
+}
+
+func TestInterruptDuringKeySetupCleansUp(t *testing.T) {
+	root := t.TempDir()
+	publicKey := filepath.Join(root, "work", "ssh", "id_ephemeral.pub")
+	if err := os.MkdirAll(filepath.Dir(publicKey), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The setup stops at the FIFO until this test passes the key on.
+	if err := syscall.Mkfifo(publicKey, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bloom, manager := startBloom(t, root, nil)
+	waitForFile(t, manager.PrivateKeyPath)
+
+	bloom.Process.Signal(os.Interrupt)
+	go func() {
+		key, _ := os.ReadFile(publicKey)
+		os.WriteFile(publicKey, key, 0600)
+	}()
+	bloom.Wait()
+
+	assertRunFilesGone(t, manager)
+	assertAuthorizedKeysRestored(t, manager)
+}
+
+// The setup installs the key and then sets the owner of the files, which only
+// root can do for another user.
+func TestFailedKeySetupRestoresAuthorizedKeys(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can set each owner")
+	}
+	manager, _ := newRunFixture(t)
+	manager.Username = "root"
+
+	if code := runWithCleanup(manager, []byte(`{}`), exec.Command("true")); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+
+	assertRunFilesGone(t, manager)
 	assertAuthorizedKeysRestored(t, manager)
 }

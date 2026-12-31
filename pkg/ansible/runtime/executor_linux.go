@@ -30,15 +30,11 @@ func RunContainer(rootfs, playbookDir, playbook string, varsJSON []byte, extraAr
 		cwd = ""
 	}
 
-	// Setup ephemeral SSH key on HOST before starting container
+	// Ephemeral SSH key on HOST. runWithCleanup installs it before the container starts
 	fmt.Printf("🔑 Setting up ephemeral SSH key...\n")
 	sshManager, err := ssh.NewEphemeralSSHManager(cwd, actualUser)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create SSH manager: %v\n", err)
-		return 1
-	}
-	if err := sshManager.Setup(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to setup ephemeral SSH on host: %v\n", err)
 		return 1
 	}
 
@@ -65,8 +61,8 @@ func RunContainer(rootfs, playbookDir, playbook string, varsJSON []byte, extraAr
 	return runWithCleanup(sshManager, varsJSON, cmd)
 }
 
-// runWithCleanup runs cmd with the variables file in place. It removes that
-// file and restores authorized_keys on every exit path, signals included.
+// runWithCleanup installs the ephemeral key and runs cmd with the variables file
+// in place. It removes both on every exit path, signals included.
 func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *exec.Cmd) int {
 	vars := &varsFile{path: filepath.Join(filepath.Dir(sshManager.PrivateKeyPath), varsFileName)}
 
@@ -94,6 +90,11 @@ func runWithCleanup(sshManager *ssh.EphemeralSSHManager, varsJSON []byte, cmd *e
 			fmt.Printf("✅ Host SSH cleanup completed successfully - original authorized_keys restored!\n")
 		}
 	}()
+
+	if err := sshManager.Setup(); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to setup ephemeral SSH on host: %v\n", err)
+		return 1
+	}
 
 	if err := vars.write(varsJSON); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to write the Ansible variables file: %v\n", err)

@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -45,6 +46,7 @@ type EphemeralSSHManager struct {
 	AuthorizedKeysPath   string // /home/{username}/.ssh/authorized_keys
 	AuthorizedKeysBackup string // {workdir}/ssh/authorized_keys.backup
 	isInstalled          bool   // Track installation state for cleanup
+	cleanedUp            bool   // Nothing removes a key that Setup installs after Cleanup
 
 	// Cleanup can be invoked twice in close succession: once from the
 	// executor's deferred cleanup on normal return, and once from
@@ -93,6 +95,10 @@ func (e *EphemeralSSHManager) Setup() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	if e.cleanedUp {
+		return errors.New("the run is already stopping")
+	}
+
 	// Generate ephemeral key pair
 	if err := e.generateKey(); err != nil {
 		return fmt.Errorf("failed to generate ephemeral key: %w", err)
@@ -110,6 +116,7 @@ func (e *EphemeralSSHManager) Setup() error {
 func (e *EphemeralSSHManager) Cleanup() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.cleanedUp = true
 
 	// Remove public key from authorized_keys. Key files are removed below
 	// even if this fails, so a failed restore doesn't also leak the keypair.
