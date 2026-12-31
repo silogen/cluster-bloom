@@ -149,7 +149,7 @@ Advanced debugging and transparency features allow users to export generated Ans
 
 **Key Capabilities:**
 - **Export Mode**: Generate a self-contained playbook directory at `./bloom-playbook/` without execution using `--export`
-- **Configuration Integration**: Exported playbooks include `bloom-vars.yaml` with all user configuration values
+- **Configuration Integration**: Exported playbooks include `bloom-vars.yaml` with all user configuration values. The file has mode `0600`, because it can contain tokens
 - **Manual Execution**: Exported playbooks can be run separately using the `run` command or `cd bloom-playbook && ansible-playbook cluster-bloom.yaml`
 - **Debugging Support**: Full visibility into deployment actions before execution
 - **Environment Flexibility**: Export in one environment, execute in another

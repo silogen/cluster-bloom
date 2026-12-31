@@ -29,17 +29,15 @@ type OutputProcessor struct {
 	taskSeen     bool
 	suppressNext bool
 	pendingTask  bool
-	config       map[string]string // Configuration values (e.g., CLUSTERFORGE_RELEASE, DOMAIN)
-	joinInfo     string            // Captured join information from Display join information task
+	joinInfo     string // Captured join information from Display join information task
 }
 
 // NewOutputProcessor creates a new output processor
-func NewOutputProcessor(mode OutputMode, logFile *os.File, config map[string]string) *OutputProcessor {
+func NewOutputProcessor(mode OutputMode, logFile *os.File) *OutputProcessor {
 	return &OutputProcessor{
 		mode:      mode,
 		logFile:   logFile,
 		stats:     &PlaybookStats{},
-		config:    config,
 		startTime: time.Now(),
 	}
 }
