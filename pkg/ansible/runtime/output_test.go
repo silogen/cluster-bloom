@@ -213,22 +213,100 @@ echo "TASK [b] ***" >&2; echo 'fatal: [h]: FAILED! => {}' >&2; exit 2`
 	}
 }
 
-func TestRunCommandDoesNotWaitForDescendant(t *testing.T) {
-	p := NewOutputProcessor(OutputClean, nil, nil)
-	cmd := exec.Command("sh", "-c", `sleep 30 & echo "TASK [a] ***"; echo "ok: [h]"`)
+// runWithShortDrain runs a shell script and returns the clean output, the log
+// and the errors of runCommand.
+func runWithShortDrain(t *testing.T, p *OutputProcessor, script string, delay time.Duration) (out, logged string, readErr, runErr error) {
+	t.Helper()
 	original := outputDrainTimeout
-	outputDrainTimeout = 100 * time.Millisecond
+	outputDrainTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { outputDrainTimeout = original })
+	log, err := os.CreateTemp(t.TempDir(), "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	p.logFile = log
 
 	start := time.Now()
-	readErr, runErr := p.runCommand(cmd, io.Discard)
-	if readErr != nil || runErr != nil {
-		t.Errorf("readErr = %v, runErr = %v, want no error", readErr, runErr)
-	}
+	w := &slowWriter{delay: delay}
+	readErr, runErr = p.runCommand(exec.Command("sh", "-c", script), w)
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
 		t.Errorf("runCommand took %s", elapsed)
 	}
-	if p.stats.OK != 1 {
-		t.Errorf("stats = %+v, want one ok task", *p.stats)
+	data, err := os.ReadFile(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w.String(), string(data), readErr, runErr
+}
+
+// slowWriter is a terminal that blocks the first write.
+type slowWriter struct {
+	bytes.Buffer
+	delay time.Duration
+}
+
+func (w *slowWriter) Write(b []byte) (int, error) {
+	time.Sleep(w.delay)
+	w.delay = 0
+	return w.Buffer.Write(b)
+}
+
+func TestRunCommandKeepsLastFailureWhenTerminalIsSlow(t *testing.T) {
+	const last = `fatal: [h]: FAILED! => {"msg": "boom"}`
+	// The pause makes the first read return only the first line.
+	const script = `echo "TASK [a] ***"; sleep 0.1; printf '%060000d\n' 0; echo "TASK [b] ***"; printf '%s' '` + last + `'; `
+	tests := []struct {
+		name     string
+		end      string
+		exitCode int
+	}{
+		{"exit code", "exit 2", 2},
+		{"signal", "kill -TERM $$", -1},
+		{"descendant keeps the pipe open", "sleep 3 & exit 2", 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewOutputProcessor(OutputClean, nil, nil)
+			out, logged, readErr, runErr := runWithShortDrain(t, p, script+tt.end, time.Second)
+
+			var exitErr *exec.ExitError
+			if readErr != nil || !errors.As(runErr, &exitErr) || exitErr.ExitCode() != tt.exitCode {
+				t.Errorf("readErr = %v, runErr = %v, want nil and exit code %d", readErr, runErr, tt.exitCode)
+			}
+			if !strings.Contains(logged, last+"\n") {
+				t.Errorf("the log has %d bytes and not the last failure", len(logged))
+			}
+			if !strings.Contains(out, "❌ (failed) b (boom)\n") {
+				t.Errorf("the last failure is not in the output: %q", out)
+			}
+			if want := (PlaybookStats{Failed: 1}); *p.stats != want {
+				t.Errorf("stats = %+v, want %+v", *p.stats, want)
+			}
+		})
+	}
+}
+
+func TestRunCommandStopsAndWarnsWhenDescendantKeepsOutput(t *testing.T) {
+	for name, descendant := range map[string]string{
+		"idle":         "sleep 30",
+		"slow writer":  "while echo tick; do sleep 0.05; done",
+		"never pauses": "yes",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewOutputProcessor(OutputClean, nil, nil)
+			script := `echo "TASK [a] ***"; echo "ok: [h]"; ` + descendant + ` &`
+			out, logged, readErr, runErr := runWithShortDrain(t, p, script, 0)
+
+			if readErr != nil || runErr != nil {
+				t.Errorf("readErr = %v, runErr = %v, want no error", readErr, runErr)
+			}
+			if p.stats.OK != 1 {
+				t.Errorf("stats = %+v, want one ok task", *p.stats)
+			}
+			if !strings.Contains(out, outputOpenWarning) || !strings.Contains(logged, outputOpenWarning) {
+				t.Errorf("no warning in the output or in the log")
+			}
+		})
 	}
 }

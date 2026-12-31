@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,40 @@ func NewOutputProcessor(mode OutputMode, logFile *os.File, config map[string]str
 // output open after the command itself exits.
 var outputDrainTimeout = 5 * time.Second
 
+// maxLateOutput stops a descendant that writes without end. It is larger than
+// the pipe (64 KiB by default), so it always includes the output of the command.
+const maxLateOutput = 1 << 20
+
+const outputOpenWarning = "Warning: a process that Ansible started keeps the output open. Its later output is not in bloom.log."
+
+// commandOutput reads the output pipe of a command. After the read deadline
+// expires, it first collects the data in the pipe into memory, so that a slow
+// terminal cannot use up the time to read it.
+type commandOutput struct {
+	pipe    *os.File
+	late    bytes.Buffer
+	lateErr error // Result of the collection, nil before it
+}
+
+func (o *commandOutput) Read(b []byte) (int, error) {
+	if o.lateErr == nil {
+		n, err := o.pipe.Read(b)
+		if !errors.Is(err, os.ErrDeadlineExceeded) {
+			return n, err
+		}
+		o.pipe.SetReadDeadline(time.Now().Add(outputDrainTimeout))
+		_, o.lateErr = io.CopyN(&o.late, o.pipe, maxLateOutput)
+		if o.lateErr == nil {
+			o.lateErr = os.ErrDeadlineExceeded
+		}
+	}
+	n, err := o.late.Read(b)
+	if err == io.EOF {
+		err = o.lateErr
+	}
+	return n, err
+}
+
 // runCommand runs cmd and processes its stdout and stderr as one stream, so
 // that the lines keep their order and only one goroutine uses the processor.
 func (p *OutputProcessor) runCommand(cmd *exec.Cmd, output io.Writer) (readErr, runErr error) {
@@ -69,15 +104,19 @@ func (p *OutputProcessor) runCommand(cmd *exec.Cmd, output io.Writer) (readErr, 
 
 	done := make(chan error, 1)
 	go func() {
-		err := p.ProcessStream(reader, output)
+		err := p.ProcessStream(&commandOutput{pipe: reader}, output)
 		reader.Close() // If the reader stops early, cmd must not block on a full pipe
 		done <- err
 	}()
 
 	runErr = cmd.Wait()
-	reader.SetReadDeadline(time.Now().Add(outputDrainTimeout))
+	reader.SetReadDeadline(time.Now()) // Tells commandOutput that the command exited
 	readErr = <-done
 	if errors.Is(readErr, os.ErrDeadlineExceeded) {
+		fmt.Fprintln(output, outputOpenWarning)
+		if p.logFile != nil {
+			p.logFile.WriteString(outputOpenWarning + "\n")
+		}
 		readErr = nil
 	}
 	return readErr, runErr
