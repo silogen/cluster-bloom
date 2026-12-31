@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"crypto/rand"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -14,9 +15,10 @@ import (
 //go:embed playbooks
 var embeddedPlaybooks embed.FS
 
-// varsFileName is the variables file of a run. It is in the ssh/ run directory,
-// which the runtime container mounts at /root/.ssh.
-const varsFileName = "ansible-vars.json"
+// varsFileName is the variables file of this process. The random part keeps it
+// apart from the files of the operator and of other runs. The file is in the
+// ssh/ run directory, which the runtime container mounts at /root/.ssh.
+var varsFileName = "ansible-vars-" + rand.Text() + ".json"
 
 func getWorkDir() (string, error) {
 	cwd, err := os.Getwd()

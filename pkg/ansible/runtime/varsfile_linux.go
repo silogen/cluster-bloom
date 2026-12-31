@@ -23,8 +23,6 @@ import (
 	"fmt"
 	"os"
 	"sync"
-
-	"github.com/silogen/cluster-bloom/pkg/fileutil"
 )
 
 // varsFile holds the Ansible variables of one run, credentials included. The
@@ -33,6 +31,7 @@ import (
 type varsFile struct {
 	path    string
 	mu      sync.Mutex
+	created bool
 	removed bool
 }
 
@@ -42,7 +41,14 @@ func (f *varsFile) write(data []byte) error {
 	if f.removed {
 		return errors.New("the run is already stopping")
 	}
-	return fileutil.WriteAtomically(f.path, data, 0600)
+	// O_EXCL keeps an existing file and does not follow a symbolic link.
+	file, err := os.OpenFile(f.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	f.created = true
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
 }
 
 // remove only warns on failure, so that the exit code of the run stays the same.
@@ -50,6 +56,9 @@ func (f *varsFile) remove() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removed = true
+	if !f.created {
+		return
+	}
 	if err := os.Remove(f.path); err != nil && !os.IsNotExist(err) {
 		fmt.Fprintf(os.Stderr, "Warning: failed to remove %s, which contains credentials. Delete it manually: %v\n", f.path, err)
 	}

@@ -159,6 +159,40 @@ func TestSignalRemovesVarsFileAndRestoresAuthorizedKeys(t *testing.T) {
 	<-done
 }
 
+func TestRunKeepsAnExistingFileOfTheOperator(t *testing.T) {
+	for name, test := range map[string]struct {
+		file     string
+		wantCode int
+	}{
+		"other name": {"ansible-vars.json", 0},
+		"same name":  {varsFileName, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, varsPath := newRunFixture(t)
+			existing := filepath.Join(filepath.Dir(varsPath), test.file)
+			if err := os.MkdirAll(filepath.Dir(existing), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(existing, []byte("operator data"), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			if code := runWithCleanup(manager, []byte(`{}`), exec.Command("true")); code != test.wantCode {
+				t.Errorf("exit code = %d, want %d", code, test.wantCode)
+			}
+
+			if content, err := os.ReadFile(existing); string(content) != "operator data" {
+				t.Errorf("content = %q (%v), want the file unchanged", content, err)
+			}
+			files, _ := os.ReadDir(filepath.Dir(existing))
+			if len(files) != 1 {
+				t.Errorf("the run directory has %v, want only %s", files, test.file)
+			}
+			assertAuthorizedKeysRestored(t, manager)
+		})
+	}
+}
+
 func TestVarsFileIsNotWrittenAfterCleanup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), varsFileName)
 	vars := &varsFile{path: path}
