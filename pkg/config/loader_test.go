@@ -164,3 +164,21 @@ CILIUM_HELM_VALUES:
 		t.Fatalf("expected a real CILIUM_HELM_VALUES mapping loaded from YAML to validate cleanly, got: %v", errors)
 	}
 }
+
+func TestLoadConfigRejectsEmptyFile(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":         "",
+		"comments only": "# only a comment\n",
+		"document only": "---\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bloom.yaml")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatalf("write bloom.yaml: %v", err)
+			}
+			if _, err := LoadConfig(path); err == nil || err.Error() != "configuration file is empty" {
+				t.Fatalf("err = %v, want \"configuration file is empty\"", err)
+			}
+		})
+	}
+}
